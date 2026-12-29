@@ -324,6 +324,9 @@ header h1 .oo { color: var(--acc); }
 }
 .card:active { transform: scale(0.996); }
 .card.playing {
+  content-visibility: visible;
+}
+.card.playing {
   border-color: var(--acc);
   background: linear-gradient(90deg, var(--acc-dim) 0%, var(--surf-2) 48%);
   box-shadow: inset 2px 0 0 var(--acc);

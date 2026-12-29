@@ -143,6 +143,13 @@ function setTrackProg(id, pos, dur, forceDone) {
   const d = (dur && isFinite(dur) && dur > 0) ? dur : ((byId.get(id) || {}).dur || 0);
   const done = !!forceDone || (d > 0 && pos / d >= 0.95);
   progMap[id] = { pos: Math.max(0, pos), dur: d, done };
+  if (npOpen) {
+    // The card sits behind the Now Playing sheet; mutating it here repaints the
+    // dimmed card every timeupdate and makes its thumbnail flicker on WebKit.
+    // The bar catches up on the next updateProgressUI after the sheet closes.
+    try { saveProgMap(); } catch (e) {}
+    return;
+  }
   // Update card progress bar in-place without re-rendering grid
   const cardEl = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
   if (cardEl) {
@@ -171,8 +178,8 @@ function setTrackProg(id, pos, dur, forceDone) {
 
 async function boot() {
   try {
-    const r = await fetch("/api/index.json");
-    if (!r.ok) throw new Error("HTTP " + r.status);
+    const r = await (window.__indexP || fetch("/api/index.json"));
+    if (!r || !r.ok) throw new Error("HTTP " + (r ? r.status : "network"));
         DATA = await r.json();
     if (DATA.v === 2 && Array.isArray(DATA.n)) {
       const NT = DATA.n;
@@ -1471,6 +1478,11 @@ $("#smok").onclick = async () => {
 // ---------------------------------------------------------------- new + resume + scroll
 async function checkNew() {
   const since = localStorage.getItem("lastvisit") || 0;
+  if (!since) {
+    // First visit: nothing to compare against; skip the request entirely.
+    localStorage.setItem("lastvisit", Math.floor(Date.now() / 1000));
+    return;
+  }
   try {
     const r = await fetch(`/api/new?since=${since}`);
     if (!r.ok) return;

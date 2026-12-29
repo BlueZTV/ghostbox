@@ -19,8 +19,17 @@ pub struct PrecompressedBlob {
 
 impl PrecompressedBlob {
     pub fn build(etag: String, raw: Vec<u8>, compress: bool) -> Self {
+        Self::build_with_quality(etag, raw, compress, 4)
+    }
+
+    /// Static assets change rarely, so they can afford the slow, small brotli setting.
+    pub fn build_static(etag: String, raw: Vec<u8>, compress: bool) -> Self {
+        Self::build_with_quality(etag, raw, compress, 11)
+    }
+
+    pub fn build_with_quality(etag: String, raw: Vec<u8>, compress: bool, quality: u32) -> Self {
         let (gzip, br) = if compress && raw.len() >= 128 {
-            (compress_gzip(&raw), compress_brotli(&raw))
+            (compress_gzip(&raw), compress_brotli(&raw, quality))
         } else {
             (None, None)
         };
@@ -63,11 +72,11 @@ fn compress_gzip(input: &[u8]) -> Option<Bytes> {
     }
 }
 
-fn compress_brotli(input: &[u8]) -> Option<Bytes> {
+fn compress_brotli(input: &[u8], quality: u32) -> Option<Bytes> {
     let mut out = Vec::with_capacity(input.len() / 3);
     // Quality 4 + lgwin 22: very fast on Pi 4B while beating gzip by ~15-25%
     {
-        let mut writer = brotli::CompressorWriter::new(&mut out, 4096, 4, 22);
+        let mut writer = brotli::CompressorWriter::new(&mut out, 4096, quality, 22);
         writer.write_all(input).ok()?;
     }
     if out.len() < input.len() {
@@ -124,7 +133,7 @@ impl StaticCache {
 
         let raw = fs::read(&path).ok()?;
         let etag = format!(r#"W/"st-{mtime_secs}-{size}""#);
-        let blob = Arc::new(PrecompressedBlob::build(etag, raw, compress));
+        let blob = Arc::new(PrecompressedBlob::build_static(etag, raw, compress));
         {
             let mut guard = self.inner.write().expect("static cache rwlock poisoned");
             guard.insert(

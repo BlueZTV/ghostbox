@@ -145,7 +145,7 @@ struct SearchResp {
 
 #[derive(Serialize)]
 struct NewResp {
-    items: Vec<Arc<TrackItem>>,
+    items: Vec<serde_json::Value>,
     now: f64,
 }
 
@@ -660,7 +660,7 @@ fn serve_art_bytes(etag: &str, data: Bytes, method: Method, headers: &HeaderMap)
         return Response::builder()
             .status(StatusCode::NOT_MODIFIED)
             .header(header::ETAG, etag)
-            .header(header::CACHE_CONTROL, "public, max-age=86400")
+            .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
             .body(Body::empty())
             .unwrap();
     }
@@ -668,7 +668,7 @@ fn serve_art_bytes(etag: &str, data: Bytes, method: Method, headers: &HeaderMap)
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "image/jpeg")
         .header(header::CONTENT_LENGTH, data.len())
-        .header(header::CACHE_CONTROL, "public, max-age=86400")
+        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
         .header(header::ETAG, etag);
     if method == Method::HEAD {
         builder.body(Body::empty()).unwrap()
@@ -1132,13 +1132,15 @@ async fn api_new(State(st): State<AppState>, Query(q): Query<NewQuery>) -> Respo
         .as_deref()
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(0.0);
-    let items: Vec<Arc<TrackItem>> = {
+    // Only id + title are rendered by the "new since last visit" strip; sending full
+    // items here (up to the whole library when since=0) was 600 KB+ of dead payload.
+    let items: Vec<serde_json::Value> = {
         let guard = st.index.read().expect("index rwlock poisoned");
         guard
             .items
             .iter()
             .filter(|e| (e.m as f64) > since)
-            .cloned()
+            .map(|e| serde_json::json!({"id": e.id, "title": e.title}))
             .collect()
     };
     json_typed_no_cache(&NewResp {

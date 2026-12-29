@@ -1,3 +1,17 @@
+# GhostBox 0.4.12
+
+- **First-load speedups**: `/api/new` returns only id + title (the strip shows 3 titles; it was sending
+  full items, up to 637 KB when `since=0`), and the client skips that request entirely on a first visit.
+  The index fetch now starts inline from `<head>` so it overlaps app.js/css instead of waiting
+  (index request begins ~230 ms sooner; first card measured 714 ms to ~480 ms).
+- Static files precompress at brotli quality 11 (app.js 38.8 KB to 32.0 KB; built once per file change);
+  the index keeps q4 so revision rebuilds stay fast. Extracted art now sends
+  `Cache-Control: public, max-age=31536000, immutable`.
+- **Fix**: the Now Playing sheet's dimmed background no longer repaints the playing card on every
+  timeupdate while the sheet is open (the card progress bar pauses during the sheet and catches up on
+  close; the playing card also opts out of `content-visibility: auto`). Fixes the playing track's
+  thumbnail flicker behind the big Now Playing card.
+
 # GhostBox 0.4.11
 
 - **Compact `/api/index.json` (v2)**: creator and category strings are interned into a name table and

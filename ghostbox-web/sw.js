@@ -1,5 +1,5 @@
 // GhostBox service worker v11: network-first shell + offline audio cache (ghostbox-offline-v1) with HTTP 206 Range support.
-const CACHE = "ghostbox-shell-v24";
+const CACHE = "ghostbox-shell-v25";
 const OFFLINE_CACHE = "ghostbox-offline-v1";
 const SHELL = ["/", "/app.js", "/app.css", "/placeholder.svg", "/manifest.webmanifest", "/icon-192.png"];
 
