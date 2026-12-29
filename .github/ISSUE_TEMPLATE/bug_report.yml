@@ -1,0 +1,48 @@
+name: Bug report
+description: Something broke or looks wrong
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks for reporting. Please redact tokens, URLs and filenames you would rather not share."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you expect, and what did you get instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open ...\n2. Click ...\n3. See ..."
+  - type: input
+    id: version
+    attributes:
+      label: GhostBox version
+      description: From the release tag, or `ghostbox --version` if it prints one
+      placeholder: v0.4.8
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Platform and install
+      placeholder: "Raspberry Pi 4, Raspberry Pi OS 64-bit, release tarball / Docker / built from source"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Output of `curl http://127.0.0.1:8420/healthz`, browser console errors, screenshots
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and this is not a duplicate
+          required: true
+        - label: This is not a security report (those go through private vulnerability reporting, see SECURITY.md)
+          required: true

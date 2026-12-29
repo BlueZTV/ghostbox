@@ -1,5 +1,6 @@
 # GhostBox
 
+[![CI](https://github.com/BlueZTV/ghostbox/actions/workflows/ci.yml/badge.svg)](https://github.com/BlueZTV/ghostbox/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/BlueZTV/ghostbox?color=a06bff&label=release)](https://github.com/BlueZTV/ghostbox/releases)
@@ -86,6 +87,14 @@ docker compose up -d
 ```
 
 Open http://127.0.0.1:8420. The compose file publishes the port on localhost only.
+
+Or run the published multi-arch image:
+
+```bash
+docker run -d --name ghostbox -p 127.0.0.1:8420:8420 \
+  -v /srv/media:/library:ro -v ghostbox_data:/data \
+  ghcr.io/blueztv/ghostbox:latest
+```
 
 ## Library layout
 
@@ -188,4 +197,4 @@ The library volume is mounted read-only. Application state lives in the `ghostbo
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Contributions welcome, read [CONTRIBUTING.md](CONTRIBUTING.md); security reports go through [SECURITY.md](SECURITY.md).
