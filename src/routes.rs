@@ -1,5 +1,5 @@
 use crate::cache::PrecompressedBlob;
-use crate::media::extract_art;
+use crate::media::{extract_art, make_small_thumb};
 use crate::scanner::{scan, TrackItem};
 use crate::state::AppState;
 use axum::body::Body;
@@ -634,6 +634,7 @@ async fn audio_stream(
 struct IdQuery {
     id: Option<String>,
     fb: Option<String>,
+    s: Option<String>,
 }
 
 /// Serve the creator's profile picture for no-art tracks when the client asked
@@ -676,55 +677,21 @@ fn serve_art_bytes(etag: &str, data: Bytes, method: Method, headers: &HeaderMap)
     }
 }
 
-async fn art_handler(
-    State(st): State<AppState>,
-    method: Method,
-    headers: HeaderMap,
-    Query(q): Query<IdQuery>,
-) -> Response {
-    let id = q.id.unwrap_or_default();
-    let fb_creator = q.fb.as_deref() == Some("creator");
-    let Some(item) = st.item_by_id(&id) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-
-    // 1. Hot RAM cache hit
-    if let Some(entry) = st.art_cache.get(&item.id) {
-        return serve_art_bytes(&entry.etag, entry.bytes, method, &headers);
-    }
-
-    // 2. Disk thumbs cache hit
+/// Resolve the on-disk path of a track's full-size extracted cover, running the
+/// APIC extraction on the blocking pool when needed. None when the track has no art.
+async fn ensure_big_art_path(st: &AppState, item: &TrackItem) -> Option<std::path::PathBuf> {
     let cached = st.config.thumbs_dir.join(format!("{}.jpg", item.id));
     if let Ok(meta) = tokio::fs::metadata(&cached).await {
         if meta.len() > 500 {
-            if let Ok(raw) = tokio::fs::read(&cached).await {
-                let entry = st.art_cache.insert(item.id.clone(), Bytes::from(raw));
-                return serve_art_bytes(&entry.etag, entry.bytes, method, &headers);
-            }
+            return Some(cached);
         }
         if meta.len() == 0 {
-            if fb_creator {
-                if let Some(pfp) = creator_pfp(&st.config.pfp_dir, &item.creator) {
-                    return ([(header::CONTENT_TYPE, "image/jpeg")], pfp).into_response();
-                }
-            }
-            return placeholder_svg(method, headers).await;
+            return None; // known no-art marker
         }
     }
-
-    if item.ha == Some(0) {
-        if fb_creator {
-            if let Some(pfp) = creator_pfp(&st.config.pfp_dir, &item.creator) {
-                return ([(header::CONTENT_TYPE, "image/jpeg")], pfp).into_response();
-            }
-        }
-        return placeholder_svg(method, headers).await;
-    }
-
-    // 3. On-demand APIC extraction on blocking pool
     let st2 = st.clone();
     let item_id = item.id.clone();
-    let src_path = path_of(&item, &st.config.lib_dir);
+    let src_path = path_of(item, &st.config.lib_dir);
     let known_ha = item.ha;
     let res = tokio::task::spawn_blocking(move || {
         let (art_path, ha) = extract_art(
@@ -740,13 +707,77 @@ async fn art_handler(
     })
     .await
     .ok()
-    .flatten();
+    .flatten()?;
+    if tokio::fs::metadata(&res)
+        .await
+        .map(|m| m.len() > 500)
+        .unwrap_or(false)
+    {
+        Some(res)
+    } else {
+        None
+    }
+}
 
-    if let Some(art_path) = res {
-        if let Ok(raw) = tokio::fs::read(&art_path).await {
-            let entry = st.art_cache.insert(item.id.clone(), Bytes::from(raw));
-            return serve_art_bytes(&entry.etag, entry.bytes, method, &headers);
+async fn art_handler(
+    State(st): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    Query(q): Query<IdQuery>,
+) -> Response {
+    let id = q.id.unwrap_or_default();
+    let fb_creator = q.fb.as_deref() == Some("creator");
+    let small = q.s.as_deref() == Some("1");
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    if item.ha == Some(0) {
+        if fb_creator {
+            if let Some(pfp) = creator_pfp(&st.config.pfp_dir, &item.creator) {
+                return ([(header::CONTENT_TYPE, "image/jpeg")], pfp).into_response();
+            }
         }
+        return placeholder_svg(method, headers).await;
+    }
+
+    let cache_key = if small {
+        format!("{}-s", id)
+    } else {
+        id.clone()
+    };
+    if let Some(entry) = st.art_cache.get(&cache_key) {
+        return serve_art_bytes(&entry.etag, entry.bytes, method, &headers);
+    }
+
+    let Some(big_path) = ensure_big_art_path(&st, &item).await else {
+        if fb_creator {
+            if let Some(pfp) = creator_pfp(&st.config.pfp_dir, &item.creator) {
+                return ([(header::CONTENT_TYPE, "image/jpeg")], pfp).into_response();
+            }
+        }
+        return placeholder_svg(method, headers).await;
+    };
+
+    if small {
+        let small_path = st.config.thumbs_dir.join(format!("{}-s.jpg", id));
+        let big = big_path.clone();
+        let small2 = small_path.clone();
+        let made = tokio::task::spawn_blocking(move || make_small_thumb(&big, &small2))
+            .await
+            .unwrap_or(false);
+        if made {
+            if let Ok(raw) = tokio::fs::read(&small_path).await {
+                let entry = st.art_cache.insert(cache_key, Bytes::from(raw));
+                return serve_art_bytes(&entry.etag, entry.bytes, method, &headers);
+            }
+        }
+        // Small variant failed (no ffmpeg?) — fall through and serve the full cover.
+    }
+
+    if let Ok(raw) = tokio::fs::read(&big_path).await {
+        let entry = st.art_cache.insert(id, Bytes::from(raw));
+        return serve_art_bytes(&entry.etag, entry.bytes, method, &headers);
     }
 
     if fb_creator {

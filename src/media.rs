@@ -754,3 +754,28 @@ mod waveform_tests {
         assert!(bins.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
     }
 }
+
+/// Downscale an extracted cover to a small card variant (<= 192 px wide) with ffmpeg.
+/// Writes to a temp file then renames, so concurrent callers never see a partial file.
+/// Returns false when ffmpeg is missing or fails; the caller then serves the
+/// full-size cover instead.
+#[allow(clippy::items_after_test_module)]
+pub fn make_small_thumb(src: &Path, dest: &Path) -> bool {
+    if dest.exists() {
+        return true;
+    }
+    let tmp = dest.with_extension("tmp.jpg");
+    let out = std::process::Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(src)
+        .args(["-vf", "scale=min(192\\,iw):-2", "-q:v", "4"])
+        .arg(&tmp)
+        .output();
+    match out {
+        Ok(o) if o.status.success() && tmp.exists() => std::fs::rename(&tmp, dest).is_ok(),
+        _ => {
+            let _ = std::fs::remove_file(&tmp);
+            false
+        }
+    }
+}

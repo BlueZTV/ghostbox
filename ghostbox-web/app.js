@@ -16,7 +16,7 @@ let smartShuffle = localStorage.getItem("gbsmartshuffle") !== "0"; // weighted t
 let listenMark = 0, listenAcc = 0; // seconds actually played, flushed to /api/listen
 let listenDays = {};
 let coverFallback = localStorage.getItem("gbcoverfb") === "creator" ? "creator" : "gb"; // per-device: GB placeholder | creator icons
-function artUrl(id) { return "/art?id=" + encodeURIComponent(id) + (coverFallback === "creator" ? "&fb=creator" : ""); }
+function artUrl(id, small) { return "/art?id=" + encodeURIComponent(id) + (coverFallback === "creator" ? "&fb=creator" : "") + (small ? "&s=1" : ""); }
 function noArtFor(x) { return !!x && x.ha === 0 && coverFallback !== "creator"; } // creator icons: draw the <img> so /art?...&fb=creator can serve the pfp
 let shown = 0;
 const PAGE = 120;
@@ -173,7 +173,17 @@ async function boot() {
   try {
     const r = await fetch("/api/index.json");
     if (!r.ok) throw new Error("HTTP " + r.status);
-    DATA = await r.json();
+        DATA = await r.json();
+    if (DATA.v === 2 && Array.isArray(DATA.n)) {
+      const NT = DATA.n;
+      DATA.items = DATA.items.map(r => {
+        const o = { id: r[0], creator: NT[r[1]], cat: NT[r[2]], title: r[3], dur: r[4], m: r[5], ha: r[6] };
+        if (r[7] >= 0) o.series = NT[r[7]];
+        if (r[8] != null) o.rg_gain = r[8];
+        if (r[9] != null) o.rg_peak = r[9];
+        return o;
+      });
+    }
   } catch (e) {
     $("#grid").innerHTML = '<div class="empty-state">Failed to load library index — refresh to retry.</div>';
     return;
@@ -397,7 +407,7 @@ function cardHTML(x) {
 
   const imgPart = noArt
     ? `<div class="thumbwrap no-img"><span class="thumb-mono">${esc(monogram(x.creator))}</span><span class="live-dot">LIVE</span></div>`
-    : `<div class="thumbwrap"><img loading="lazy" decoding="async" width="56" height="56" src="${artUrl(x.id)}" alt="" onerror="this.parentNode.classList.add('no-img')"><span class="thumb-mono">${esc(monogram(x.creator))}</span><span class="live-dot">LIVE</span></div>`;
+    : `<div class="thumbwrap"><img loading="lazy" decoding="async" width="56" height="56" src="${artUrl(x.id, true)}" alt="" onerror="this.parentNode.classList.add('no-img')"><span class="thumb-mono">${esc(monogram(x.creator))}</span><span class="live-dot">LIVE</span></div>`;
 
   const isSel = selectMode && selectedIds.has(x.id);
   return `<article class="card${isPlaying ? " playing" : ""}${isDone ? " played-done" : ""}${isSel ? " selected" : ""}" data-id="${x.id}"><span class="sel-box">${isSel ? "✓" : ""}</span>${imgPart}
@@ -1183,7 +1193,7 @@ function renderQueue() {
     const x = byId.get(id); if (!x) return "";
     return `<div class="qitem" draggable="true" data-i="${i}">
       <span class="qgrip">⋮⋮</span>
-      <img loading="lazy" decoding="async" width="28" height="28" src="${artUrl(x.id)}" onerror="this.onerror=null;this.src='/placeholder.svg'" alt="">
+      <img loading="lazy" decoding="async" width="28" height="28" src="${artUrl(x.id, true)}" onerror="this.onerror=null;this.src='/placeholder.svg'" alt="">
       <span class="qtitle">${esc(x.title)}</span>
       <span class="qmeta">${esc(x.creator)}</span>
       <button class="mini qplay" type="button" data-i="${i}">▶</button>
@@ -1885,7 +1895,7 @@ function renderContinueRail() {
     const rem = Math.max(0, dur - pos);
     const thumb = noArtFor(x)
       ? `<div class="cont-thumb no-img"><span class="thumb-mono">${esc(monogram(x.creator))}</span></div>`
-      : `<div class="cont-thumb"><img loading="lazy" width="40" height="40" src="${artUrl(x.id)}" alt="" onerror="this.parentNode.classList.add('no-img')"><span class="thumb-mono">${esc(monogram(x.creator))}</span></div>`;
+      : `<div class="cont-thumb"><img loading="lazy" width="40" height="40" src="${artUrl(x.id, true)}" alt="" onerror="this.parentNode.classList.add('no-img')"><span class="thumb-mono">${esc(monogram(x.creator))}</span></div>`;
     return `<div class="cont-card" data-cid="${x.id}" data-cpos="${pos.toFixed(1)}">${thumb}
       <div class="cont-meta">
         <div class="cont-t">${esc(x.title)}</div>
@@ -2101,7 +2111,7 @@ function renderSamples() {
     const noArt = !x || noArtFor(x);
     const thumb = noArt
       ? `<div class="cont-thumb no-img"><span class="thumb-mono">${esc(monogram(creator))}</span></div>`
-      : `<div class="cont-thumb"><img loading="lazy" width="40" height="40" src="${artUrl(s.id)}" alt="" onerror="this.parentNode.classList.add('no-img')"><span class="thumb-mono">${esc(monogram(creator))}</span></div>`;
+      : `<div class="cont-thumb"><img loading="lazy" width="40" height="40" src="${artUrl(s.id, true)}" alt="" onerror="this.parentNode.classList.add('no-img')"><span class="thumb-mono">${esc(monogram(creator))}</span></div>`;
     const expUrl = `/api/sample-export?id=${encodeURIComponent(s.id)}&a=${s.a}&b=${s.b}&name=${encodeURIComponent(s.label || title)}`;
     return `<article class="sample-pad" data-sid="${esc(s.sid)}">
       <div class="sample-top">
@@ -3448,7 +3458,7 @@ function renderHistoryPanel() {
     const creator = x ? x.creator : "";
     const mono = (creator || "GB").slice(0, 2).toUpperCase();
     html += '<article class="hist-row" data-hid="' + esc(e.hid || "") + '" data-hid-track="' + esc(e.id) + '">'
-      + '<span class="hist-art"><img loading="lazy" src="' + artUrl(e.id) + '" alt="" onerror="this.remove()"><span>' + esc(mono) + '</span></span>'
+      + '<span class="hist-art"><img loading="lazy" src="' + artUrl(e.id, true) + '" alt="" onerror="this.remove()"><span>' + esc(mono) + '</span></span>'
       + '<span class="hist-meta"><b>' + esc(title) + '</b><small>' + esc(creator) + '</small></span>'
       + '<span class="hist-time">' + esc(historyAgo(e.ts || 0)) + '</span>'
       + '<button type="button" class="mini hist-play" data-hist-play="' + esc(e.id) + '">Play</button>'

@@ -21,6 +21,17 @@ pub struct FetchStatus {
     pub finished: Option<f64>,
 }
 
+/// Intern a repeated string (creator, category, series) into the index name table.
+fn intern_name(s: &str, names: &mut Vec<String>, map: &mut HashMap<String, usize>) -> usize {
+    if let Some(i) = map.get(s) {
+        return *i;
+    }
+    let i = names.len();
+    names.push(s.to_string());
+    map.insert(s.to_string(), i);
+    i
+}
+
 impl Default for FetchStatus {
     fn default() -> Self {
         Self {
@@ -226,8 +237,23 @@ impl AppState {
         let raw = {
             let guard = self.index.read().expect("index rwlock poisoned");
             let has_add_creator = !self.config.add_creator_cmd.is_empty();
+            let mut names: Vec<String> = Vec::new();
+            let mut nidx: HashMap<String, usize> = HashMap::new();
+            let rows: Vec<serde_json::Value> = guard
+                .items
+                .iter()
+                .map(|it| {
+                    let ci = intern_name(&it.creator, &mut names, &mut nidx);
+                    let cj = intern_name(&it.cat, &mut names, &mut nidx);
+                    serde_json::json!([
+                        it.id, ci, cj, it.title, it.dur, it.m, it.ha, -1i32, it.rg_gain, it.rg_peak
+                    ])
+                })
+                .collect();
             serde_json::to_vec(&serde_json::json!({
-                "items": &guard.items,
+                "v": 2,
+                "n": names,
+                "items": rows,
                 "has_add_creator": has_add_creator,
                 "fetch": fetch,
                 "state": {

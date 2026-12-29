@@ -69,7 +69,7 @@ It is built to be stupid fast. Measured on a Raspberry Pi 4B with 3,691 tracks (
 |---|---|
 | Server start to ready (SQLite open, scan, precompress, cache) | 0.27 s |
 | Full library rescan (3,691 files, incremental check) | ~40 ms |
-| `/api/index.json`, 3,691 items, 1.6 MB raw | pre-built and pre-compressed in memory: 181 KB brotli, served in 1 to 3 ms |
+| `/api/index.json`, 3,691 items, 435 KB raw | pre-built and pre-compressed in memory: 129 KB brotli, served in 1 to 3 ms |
 | Repeat index request | 0 bytes, `ETag` then `304 Not Modified` |
 | Audio Range request, first 128 KB | ~1.2 ms, `206` with `Accept-Ranges`, `If-Range`, `TCP_NODELAY` |
 | Cover art | RAM cache plus ETag/304, under 1 ms |

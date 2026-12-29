@@ -1,3 +1,12 @@
+# GhostBox 0.4.11
+
+- **Compact `/api/index.json` (v2)**: creator and category strings are interned into a name table and
+  each track is a positional array instead of an object. 638 KB raw drops to 435 KB on a 3,691-track
+  library (brotli 135 KB to 129 KB); the client expands rows at boot.
+- **Small card thumbnails**: `/art?id=...&s=1` returns a 192 px JPEG variant (about 5 to 7 KB instead of
+  about 30 KB), generated once with ffmpeg and cached next to the full cover. Grid, rail, queue, samples
+  and history thumbs use it; Now Playing and the mini player keep the full-size cover.
+
 # GhostBox 0.4.10
 
 - **Title Shows Track now works on iOS** (Safari, Chrome on iOS, home-screen PWA). iOS WebKit ignores
