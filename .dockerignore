@@ -1,0 +1,13 @@
+target
+.git
+.gitignore
+previews
+*.zip
+*.db
+*.db-wal
+*.db-shm
+.env
+data
+library
+**/.DS_Store
+**/Thumbs.db

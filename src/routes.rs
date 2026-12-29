@@ -1,0 +1,2038 @@
+use crate::cache::PrecompressedBlob;
+use crate::media::extract_art;
+use crate::scanner::{scan, TrackItem};
+use crate::state::AppState;
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use bytes::Bytes;
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use rand::seq::SliceRandom;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::io::SeekFrom;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::process::Command;
+use tokio_util::io::ReaderStream;
+
+pub const PLACEHOLDER_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><rect width="160" height="160" rx="14" fill="#241c31"/><text x="80" y="98" font-family="system-ui,sans-serif" font-size="52" font-weight="700" fill="#a06bff" text-anchor="middle">GB</text></svg>"##;
+
+static PLACEHOLDER_BLOB: OnceLock<PrecompressedBlob> = OnceLock::new();
+
+fn placeholder_blob() -> &'static PrecompressedBlob {
+    PLACEHOLDER_BLOB.get_or_init(|| {
+        PrecompressedBlob::build(
+            r#"W/"gb-placeholder-v1""#.to_string(),
+            PLACEHOLDER_SVG.to_vec(),
+            true,
+        )
+    })
+}
+
+/// RFC 5987 / Python urllib.parse.quote safe set for Content-Disposition filename*
+const RFC5987_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+const MAX_JSON_BODY_BYTES: usize = 256 * 1024;
+const AUDIO_STREAM_CHUNK_BYTES: usize = 128 * 1024;
+
+fn unix_now_f64() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+pub fn build_router(state: AppState) -> Router {
+    let post_routes = Router::new()
+        .route("/api/playlist", post(api_playlist_post))
+        .route("/api/smartplaylist", post(api_smartplaylist_post))
+        .route("/api/progress", get(api_progress_get).post(api_progress_post))
+        .route("/api/bookmarks", get(api_bookmarks_get).post(api_bookmarks_post))
+        .route("/api/loops", get(api_loops_get).post(api_loops_post))
+        .route("/api/samples", get(api_samples_get).post(api_samples_post))
+        .route("/api/tags", get(api_tags_get).post(api_tags_post))
+        .route("/api/fetch", get(api_fetch_get).post(api_fetch_post))
+        .route(
+            "/api/addcreator",
+            get(api_addcreator_get).post(api_addcreator_post),
+        )
+        .layer(DefaultBodyLimit::max(MAX_JSON_BODY_BYTES));
+
+    Router::new()
+        .route("/", get(static_index).head(static_index))
+        .route("/app.js", get(static_app_js).head(static_app_js))
+        .route("/app.css", get(static_app_css).head(static_app_css))
+        .route("/placeholder.svg", get(placeholder_svg).head(placeholder_svg))
+        .route(
+            "/manifest.webmanifest",
+            get(static_manifest).head(static_manifest),
+        )
+        .route("/sw.js", get(static_sw).head(static_sw))
+        .route("/icon-192.png", get(icon_192).head(icon_192))
+        .route("/icon-512.png", get(icon_512).head(icon_512))
+        .route("/api/index.json", get(api_index_json).head(api_index_json))
+        .route("/api/durations", get(api_durations))
+        .route("/api/rescan", get(api_rescan).post(api_rescan))
+        .route("/api/settings", get(api_settings_get).post(api_settings_post))
+        .route("/api/listen", get(api_listen).post(api_listen))
+        .route("/api/fav", get(api_fav))
+        .route("/api/history", get(api_history).post(api_history_post))
+        .route("/api/backup", get(api_backup_get).post(api_backup_post))
+        .route("/api/play", get(api_play))
+        .route("/api/roulette", get(api_roulette))
+        .route("/api/new", get(api_new))
+        .route("/api/search", get(api_search))
+        .route("/api/playlists", get(api_playlists))
+        .route("/api/fetch/status", get(api_fetch_status))
+        .route("/api/addcreator/status", get(api_addcreator_status))
+        .route("/audio", get(audio_stream).head(audio_stream))
+        .route("/api/sample-export", get(api_sample_export))
+        .route("/api/waveform", get(api_waveform))
+        .route("/art", get(art_handler).head(art_handler))
+        .route("/health", get(health))
+        .route("/healthz", get(healthz))
+        .merge(post_routes)
+        .with_state(state)
+}
+
+fn json_no_cache(val: Value) -> Response {
+    let mut resp = Json(val).into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    resp
+}
+
+/// Serialize a typed struct directly to JSON bytes without building an intermediate serde_json::Value tree.
+fn json_typed_no_cache<T: Serialize>(val: &T) -> Response {
+    let bytes = serde_json::to_vec(val).unwrap_or_else(|_| b"{}".to_vec());
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_LENGTH, bytes.len())
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from(bytes))
+        .unwrap()
+}
+
+#[derive(Serialize)]
+struct SearchResp {
+    items: Vec<Arc<TrackItem>>,
+    total: usize,
+}
+
+#[derive(Serialize)]
+struct NewResp {
+    items: Vec<Arc<TrackItem>>,
+    now: f64,
+}
+
+#[derive(Serialize)]
+struct RouletteResp {
+    item: Option<Arc<TrackItem>>,
+}
+
+#[derive(Serialize)]
+struct PlaylistsResp {
+    playlists: HashMap<String, Vec<String>>,
+}
+
+fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
+    let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    inm.split(',').any(|part| {
+        let p = part.trim();
+        p == "*" || p == etag || p.strip_prefix("W/") == etag.strip_prefix("W/")
+    })
+}
+
+fn serve_precompressed_blob(
+    blob: &PrecompressedBlob,
+    mime: &'static str,
+    cache: &'static str,
+    method: Method,
+    headers: &HeaderMap,
+) -> Response {
+    if etag_matches(headers, &blob.etag) {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, &blob.etag)
+            .header(header::CACHE_CONTROL, cache)
+            .header(header::VARY, "Accept-Encoding")
+            .body(Body::empty())
+            .unwrap();
+    }
+
+    let ae = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok());
+    let (encoding, bytes) = blob.select(ae);
+
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_LENGTH, bytes.len())
+        .header(header::CACHE_CONTROL, cache)
+        .header(header::ETAG, &blob.etag)
+        .header(header::VARY, "Accept-Encoding");
+
+    if let Some(enc) = encoding {
+        builder = builder.header(header::CONTENT_ENCODING, enc);
+    }
+
+    if method == Method::HEAD {
+        builder.body(Body::empty()).unwrap()
+    } else {
+        builder.body(Body::from(bytes)).unwrap()
+    }
+}
+
+async fn serve_static_cached(
+    st: &AppState,
+    filename: &'static str,
+    mime: &'static str,
+    cache: &'static str,
+    compress: bool,
+    method: Method,
+    headers: &HeaderMap,
+) -> Response {
+    let sc = st.static_cache.clone();
+    let web_dir = st.config.web_dir.clone();
+    let blob = tokio::task::spawn_blocking(move || sc.get_or_load(&web_dir, filename, compress))
+        .await
+        .ok()
+        .flatten();
+    match blob {
+        Some(b) => serve_precompressed_blob(&b, mime, cache, method, headers),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn static_index(State(st): State<AppState>, method: Method, headers: HeaderMap) -> Response {
+    serve_static_cached(
+        &st,
+        "index.html",
+        "text/html; charset=utf-8",
+        "no-cache",
+        true,
+        method,
+        &headers,
+    )
+    .await
+}
+
+async fn static_app_js(State(st): State<AppState>, method: Method, headers: HeaderMap) -> Response {
+    serve_static_cached(
+        &st,
+        "app.js",
+        "text/javascript",
+        "no-cache",
+        true,
+        method,
+        &headers,
+    )
+    .await
+}
+
+async fn static_app_css(
+    State(st): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    serve_static_cached(
+        &st,
+        "app.css",
+        "text/css",
+        "no-cache",
+        true,
+        method,
+        &headers,
+    )
+    .await
+}
+
+async fn static_manifest(
+    State(st): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    serve_static_cached(
+        &st,
+        "manifest.webmanifest",
+        "application/manifest+json",
+        "no-cache",
+        true,
+        method,
+        &headers,
+    )
+    .await
+}
+
+async fn static_sw(State(st): State<AppState>, method: Method, headers: HeaderMap) -> Response {
+    serve_static_cached(
+        &st,
+        "sw.js",
+        "text/javascript",
+        "no-cache",
+        true,
+        method,
+        &headers,
+    )
+    .await
+}
+
+async fn placeholder_svg(method: Method, headers: HeaderMap) -> Response {
+    serve_precompressed_blob(
+        placeholder_blob(),
+        "image/svg+xml",
+        "max-age=86400",
+        method,
+        &headers,
+    )
+}
+
+async fn icon_192(State(st): State<AppState>, method: Method, headers: HeaderMap) -> Response {
+    serve_static_cached(
+        &st,
+        "icon-192.png",
+        "image/png",
+        "max-age=86400",
+        false,
+        method,
+        &headers,
+    )
+    .await
+}
+
+async fn icon_512(State(st): State<AppState>, method: Method, headers: HeaderMap) -> Response {
+    serve_static_cached(
+        &st,
+        "icon-512.png",
+        "image/png",
+        "max-age=86400",
+        false,
+        method,
+        &headers,
+    )
+    .await
+}
+
+async fn health() -> Response {
+    json_no_cache(json!({"ok": true}))
+}
+
+async fn healthz(State(st): State<AppState>) -> Response {
+    let (art_entries, art_bytes) = st.art_cache.stats();
+    let pending_durations = st.db.count_missing_durations();
+    let pending_thumbs = st.db.count_unprobed_art();
+    json_no_cache(json!({
+        "ok": true,
+        "uptime_s": st.started_at.elapsed().as_secs(),
+        "tracks": st.item_count(),
+        "rev": st.current_revision(),
+        "art_cache_entries": art_entries,
+        "art_cache_bytes": art_bytes,
+        "pending_durations": pending_durations,
+        "pending_thumbs": pending_thumbs,
+    }))
+}
+
+async fn api_index_json(
+    State(st): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let blob = st.get_index_blob_cached();
+    serve_precompressed_blob(&blob, "application/json", "no-cache", method, &headers)
+}
+
+
+#[derive(Deserialize, Default)]
+struct ListenBody {
+    secs: Option<f64>,
+}
+
+/// Accumulate actually-played seconds per local calendar day (for the stats heatmap).
+async fn api_listen(
+    State(st): State<AppState>,
+    method: Method,
+    body: Option<Json<ListenBody>>,
+) -> Response {
+    if method == Method::GET {
+        let days = st.db.kv_get_or::<HashMap<String, f64>>("listendays", HashMap::new());
+        return json_no_cache(json!({"days": days}));
+    }
+    let secs = body.and_then(|b| b.0.secs).unwrap_or(0.0);
+    if !secs.is_finite() || secs <= 0.0 {
+        return json_no_cache(json!({"ok": false}));
+    }
+    let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let add = secs.min(600.0); // clamp one request to 10 min
+    st.db
+        .kv_update("listendays", HashMap::<String, f64>::new(), |m| {
+            let e = m.entry(day).or_insert(0.0);
+            *e = (*e + add).min(86400.0);
+        });
+    json_no_cache(json!({"ok": true}))
+}
+
+#[derive(Deserialize, Default)]
+struct SettingsBody {
+    cover_fallback: Option<String>,
+}
+
+async fn api_settings_get(State(st): State<AppState>) -> Response {
+    let mut s = st.db.kv_get_or::<serde_json::Value>("settings", json!({"cover_fallback": "gb"}));
+    if s.get("cover_fallback").is_none() {
+        s["cover_fallback"] = json!("gb");
+    }
+    json_no_cache(s)
+}
+
+async fn api_settings_post(
+    State(st): State<AppState>,
+    body: Option<Json<SettingsBody>>,
+) -> Response {
+    let fb = body
+        .and_then(|b| b.0.cover_fallback)
+        .unwrap_or_else(|| "gb".to_string());
+    let fb = if fb == "creator" { "creator" } else { "gb" };
+    let _ = st.db.kv_update("settings", json!({"cover_fallback": "gb"}), |s| {
+        s["cover_fallback"] = json!(fb);
+    });
+    json_no_cache(json!({"ok": true, "cover_fallback": fb}))
+}
+
+/// Manual "Rescan Library": wakes the incremental scanner immediately.
+async fn api_rescan(State(st): State<AppState>) -> Response {
+    st.request_rescan();
+    json_no_cache(json!({"ok": true, "requested": true}))
+}
+
+async fn api_durations(State(st): State<AppState>) -> Response {
+    let left = st.db.count_missing_durations();
+    json_no_cache(json!({"filled": -1, "left": left}))
+}
+
+/// Parse an HTTP Range: bytes=... header.
+/// Supports bytes=A-B, bytes=A-, and suffix bytes=-B.
+pub fn parse_range(header_val: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
+    let s = header_val.trim();
+    let rest = s.strip_prefix("bytes=")?;
+    let first = rest.split(',').next()?.trim();
+    let (a_str, b_str) = first.split_once('-')?;
+
+    if size == 0 {
+        return Some(Err(()));
+    }
+
+    if a_str.is_empty() && b_str.is_empty() {
+        return None;
+    }
+
+    if a_str.is_empty() {
+        let suffix: u64 = b_str.parse().ok()?;
+        if suffix == 0 {
+            return Some(Err(()));
+        }
+        let start = size.saturating_sub(suffix);
+        return Some(Ok((start, size - 1)));
+    }
+
+    let start: u64 = a_str.parse().ok()?;
+    let end: u64 = if b_str.is_empty() {
+        size - 1
+    } else {
+        b_str.parse::<u64>().ok()?.min(size - 1)
+    };
+
+    if start >= size || start > end {
+        return Some(Err(()));
+    }
+    Some(Ok((start, end)))
+}
+
+fn if_range_allows_partial(headers: &HeaderMap, etag: &str, last_modified: &str) -> bool {
+    let Some(ir) = headers.get(header::IF_RANGE).and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    let ir = ir.trim();
+    ir == etag || ir == last_modified
+}
+
+async fn stream_file(
+    path: &Path,
+    mime: &'static str,
+    cache: &'static str,
+    download_name: Option<String>,
+    head_only: bool,
+    headers: &HeaderMap,
+) -> Response {
+    let meta = match tokio::fs::metadata(path).await {
+        Ok(m) if m.is_file() => m,
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let size = meta.len();
+    let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+    let mtime_secs = mtime
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let etag = format!(r#""au-{mtime_secs}-{size}""#);
+    let last_modified = httpdate::fmt_http_date(mtime);
+
+    let use_range = if_range_allows_partial(headers, &etag, &last_modified);
+
+    let (status, start, end) = if use_range {
+        if let Some(rng_hdr) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+            match parse_range(rng_hdr, size) {
+                Some(Ok((s, e))) => (StatusCode::PARTIAL_CONTENT, s, e),
+                Some(Err(())) => {
+                    return Response::builder()
+                        .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                        .header(header::CONTENT_RANGE, format!("bytes */{size}"))
+                        .header(header::CONTENT_LENGTH, "0")
+                        .body(Body::empty())
+                        .unwrap();
+                }
+                None => (StatusCode::OK, 0, size.saturating_sub(1)),
+            }
+        } else {
+            (StatusCode::OK, 0, size.saturating_sub(1))
+        }
+    } else {
+        (StatusCode::OK, 0, size.saturating_sub(1))
+    };
+
+    let content_len = if size == 0 { 0 } else { end - start + 1 };
+
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, content_len)
+        .header(header::CACHE_CONTROL, cache)
+        .header(header::ETAG, &etag)
+        .header(header::LAST_MODIFIED, &last_modified);
+
+    if status == StatusCode::PARTIAL_CONTENT {
+        builder = builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
+    }
+
+    if let Some(dn) = download_name {
+        let encoded = utf8_percent_encode(&dn, RFC5987_ENCODE_SET).to_string();
+        let cd = HeaderValue::from_str(&format!("attachment; filename*=UTF-8''{encoded}"))
+            .unwrap_or_else(|_| HeaderValue::from_static(r#"attachment; filename="track.mp3""#));
+        builder = builder.header(header::CONTENT_DISPOSITION, cd);
+    }
+
+    if head_only || content_len == 0 {
+        return builder.body(Body::empty()).unwrap();
+    }
+
+    let mut file = match tokio::fs::File::open(path).await {
+        Ok(f) => f,
+        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    };
+    if start > 0 && file.seek(SeekFrom::Start(start)).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+
+    let limited = file.take(content_len);
+    let stream = ReaderStream::with_capacity(limited, AUDIO_STREAM_CHUNK_BYTES);
+    builder.body(Body::from_stream(stream)).unwrap()
+}
+
+fn sanitize_download_filename(title: &str) -> String {
+    let mut cleaned = String::with_capacity(title.len());
+    for ch in title.chars() {
+        if matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            || !ch.is_ascii()
+        {
+            // non-ASCII (hearts, emoji, smart quotes) is invalid inside the HTTP
+            // Content-Disposition filename="…" quoted-string and panicked the handler
+            cleaned.push(' ');
+        } else {
+            cleaned.push(ch);
+        }
+    }
+    let trimmed = cleaned.trim();
+    let truncated: String = trimmed.chars().take(180).collect();
+    let base = if truncated.is_empty() {
+        "track".to_string()
+    } else {
+        truncated
+    };
+    format!("{base}.mp3")
+}
+
+fn path_of(item: &TrackItem, lib_dir: &Path) -> PathBuf {
+    if !item.p.is_empty() {
+        PathBuf::from(&item.p)
+    } else {
+        lib_dir.join(&item.rel)
+    }
+}
+
+#[derive(Deserialize)]
+struct AudioQuery {
+    id: Option<String>,
+    dl: Option<String>,
+}
+
+async fn audio_stream(
+    State(st): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    Query(q): Query<AudioQuery>,
+) -> Response {
+    let id = q.id.unwrap_or_default();
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let path = path_of(&item, &st.config.lib_dir);
+    let dl = if q.dl.as_deref() == Some("1") {
+        Some(sanitize_download_filename(&item.title))
+    } else {
+        None
+    };
+    stream_file(
+        &path,
+        "audio/mpeg",
+        "no-cache",
+        dl,
+        method == Method::HEAD,
+        &headers,
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct IdQuery {
+    id: Option<String>,
+    fb: Option<String>,
+}
+
+/// Serve the creator's profile picture for no-art tracks when the client asked
+/// for it (`/art?id=...&fb=creator` and a `<pfp_dir>/<Creator>.jpg` exists).
+fn creator_pfp(pfp_dir: &std::path::Path, creator: &str) -> Option<Vec<u8>> {
+    let safe: String = creator
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    for ext in ["jpg", "jpeg", "png"] {
+        let f = pfp_dir.join(format!("{safe}.{ext}"));
+        if let Ok(raw) = std::fs::read(&f) {
+            if raw.len() > 100 {
+                return Some(raw);
+            }
+        }
+    }
+    None
+}
+
+fn serve_art_bytes(etag: &str, data: Bytes, method: Method, headers: &HeaderMap) -> Response {
+    if etag_matches(headers, etag) {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, etag)
+            .header(header::CACHE_CONTROL, "public, max-age=86400")
+            .body(Body::empty())
+            .unwrap();
+    }
+    let builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "image/jpeg")
+        .header(header::CONTENT_LENGTH, data.len())
+        .header(header::CACHE_CONTROL, "public, max-age=86400")
+        .header(header::ETAG, etag);
+    if method == Method::HEAD {
+        builder.body(Body::empty()).unwrap()
+    } else {
+        builder.body(Body::from(data)).unwrap()
+    }
+}
+
+async fn art_handler(
+    State(st): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    Query(q): Query<IdQuery>,
+) -> Response {
+    let id = q.id.unwrap_or_default();
+    let fb_creator = q.fb.as_deref() == Some("creator");
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    // 1. Hot RAM cache hit
+    if let Some(entry) = st.art_cache.get(&item.id) {
+        return serve_art_bytes(&entry.etag, entry.bytes, method, &headers);
+    }
+
+    // 2. Disk thumbs cache hit
+    let cached = st.config.thumbs_dir.join(format!("{}.jpg", item.id));
+    if let Ok(meta) = tokio::fs::metadata(&cached).await {
+        if meta.len() > 500 {
+            if let Ok(raw) = tokio::fs::read(&cached).await {
+                let entry = st.art_cache.insert(item.id.clone(), Bytes::from(raw));
+                return serve_art_bytes(&entry.etag, entry.bytes, method, &headers);
+            }
+        }
+        if meta.len() == 0 {
+            if fb_creator {
+                if let Some(pfp) = creator_pfp(&st.config.pfp_dir, &item.creator) {
+                    return ([(header::CONTENT_TYPE, "image/jpeg")], pfp).into_response();
+                }
+            }
+            return placeholder_svg(method, headers).await;
+        }
+    }
+
+    if item.ha == Some(0) {
+        if fb_creator {
+            if let Some(pfp) = creator_pfp(&st.config.pfp_dir, &item.creator) {
+                return ([(header::CONTENT_TYPE, "image/jpeg")], pfp).into_response();
+            }
+        }
+        return placeholder_svg(method, headers).await;
+    }
+
+    // 3. On-demand APIC extraction on blocking pool
+    let st2 = st.clone();
+    let item_id = item.id.clone();
+    let src_path = path_of(&item, &st.config.lib_dir);
+    let known_ha = item.ha;
+    let res = tokio::task::spawn_blocking(move || {
+        let (art_path, ha) = extract_art(
+            &item_id,
+            &src_path,
+            known_ha,
+            &st2.config.thumbs_dir,
+            &st2.db,
+        );
+        st2.update_item_art(&item_id, ha);
+        st2.bump_revision();
+        art_path
+    })
+    .await
+    .ok()
+    .flatten();
+
+    if let Some(art_path) = res {
+        if let Ok(raw) = tokio::fs::read(&art_path).await {
+            let entry = st.art_cache.insert(item.id.clone(), Bytes::from(raw));
+            return serve_art_bytes(&entry.etag, entry.bytes, method, &headers);
+        }
+    }
+
+    if fb_creator {
+        if let Some(pfp) = creator_pfp(&st.config.pfp_dir, &item.creator) {
+            return ([(header::CONTENT_TYPE, "image/jpeg")], pfp).into_response();
+        }
+    }
+    placeholder_svg(method, headers).await
+}
+
+#[derive(Deserialize)]
+struct FavQuery {
+    id: Option<String>,
+    on: Option<String>,
+}
+
+async fn api_fav(State(st): State<AppState>, Query(q): Query<FavQuery>) -> Response {
+    let id = q.id.unwrap_or_default();
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let on = q.on.as_deref().unwrap_or("1") == "1";
+    let favs: Vec<String> = st.db.kv_update("favs", Vec::new(), |favs| {
+        if on {
+            if !favs.contains(&item.id) {
+                favs.push(item.id.clone());
+            }
+        } else {
+            favs.retain(|x| x != &item.id);
+        }
+    });
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "favs": favs}))
+}
+
+
+#[derive(Clone, Serialize, Deserialize)]
+struct ListenEntry {
+    hid: String,
+    id: String,
+    ts: i64,
+    pos: f64,
+    dur: f64,
+}
+
+fn unix_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn load_listen_history(st: &AppState) -> Vec<ListenEntry> {
+    st.db.kv_get_or("listen_history", Vec::<ListenEntry>::new())
+}
+
+fn listen_history_response(hist: Vec<ListenEntry>) -> Response {
+    json_no_cache(json!({ "history": hist }))
+}
+
+async fn api_history(State(st): State<AppState>, Query(q): Query<IdQuery>) -> Response {
+    // GET without ?id= returns the chronological listening log.
+    // GET with ?id= keeps the legacy recently-played id list used by roulette / recent sort.
+    if q.id.as_deref().unwrap_or("").is_empty() {
+        return listen_history_response(load_listen_history(&st));
+    }
+    let id = q.id.unwrap_or_default();
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut changed = false;
+    st.db.kv_update("history", Vec::<String>::new(), |h| {
+        if h.last().map(|s| s.as_str()) != Some(item.id.as_str()) {
+            h.push(item.id.clone());
+            if h.len() > 200 {
+                let drain_n = h.len() - 200;
+                h.drain(0..drain_n);
+            }
+            changed = true;
+        }
+    });
+    if changed {
+        st.db.kv_update("lastseen", json!({}), |ls| {
+            if let Some(obj) = ls.as_object_mut() {
+                obj.insert("visit".to_string(), json!(unix_now_f64()));
+            } else {
+                *ls = json!({"visit": unix_now_f64()});
+            }
+        });
+        st.bump_revision();
+    }
+    json_no_cache(json!({"ok": true}))
+}
+
+
+#[derive(Deserialize)]
+struct HistoryPost {
+    action: Option<String>,
+    id: Option<String>,
+    hid: Option<String>,
+    pos: Option<f64>,
+    dur: Option<f64>,
+}
+
+async fn api_history_post(State(st): State<AppState>, Json(body): Json<HistoryPost>) -> Response {
+    let action = body.action.unwrap_or_default();
+    match action.as_str() {
+        "record" => {
+            let id = body.id.unwrap_or_default();
+            let Some(item) = st.item_by_id(&id) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            let now = unix_now_ms();
+            let pos = body.pos.unwrap_or(0.0);
+            let dur = body.dur.unwrap_or(0.0);
+            let hist = st.db.kv_update("listen_history", Vec::<ListenEntry>::new(), |hist| {
+                if let Some(top) = hist.first_mut() {
+                    if top.id == item.id && now.saturating_sub(top.ts) <= 60_000 {
+                        top.ts = now;
+                        top.pos = pos;
+                        top.dur = dur;
+                        return;
+                    }
+                }
+                let hid = format!("{now}-{:x}", rand::random::<u32>());
+                hist.insert(0, ListenEntry {
+                    hid,
+                    id: item.id.clone(),
+                    ts: now,
+                    pos,
+                    dur,
+                });
+                if hist.len() > 200 {
+                    hist.truncate(200);
+                }
+            });
+            st.bump_revision();
+            listen_history_response(hist)
+        }
+        "delete" => {
+            let hid = body.hid.unwrap_or_default();
+            let hist = st.db.kv_update("listen_history", Vec::<ListenEntry>::new(), |hist| {
+                hist.retain(|e| e.hid != hid);
+            });
+            st.bump_revision();
+            listen_history_response(hist)
+        }
+        "clear" => {
+            st.db.kv_set("listen_history", &Vec::<ListenEntry>::new());
+            st.bump_revision();
+            listen_history_response(Vec::new())
+        }
+        _ => (StatusCode::BAD_REQUEST, Json(json!({"error": "unknown action"}))).into_response(),
+    }
+}
+
+
+fn unix_now_ms_backup() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn backup_state(st: &AppState) -> Value {
+    let mut progress = serde_json::Map::new();
+    for (k, v) in st.db.kv_prefix("client:") {
+        progress.insert(k, v);
+    }
+    json!({
+        "favs": st.db.kv_get_or("favs", Vec::<String>::new()),
+        "playlists": st.db.kv_get_or("playlists", HashMap::<String, Vec<String>>::new()),
+        "smartplaylists": st.db.kv_get_or("smartplaylists", Vec::<Value>::new()),
+        "tags": st.db.kv_get_or("tags", HashMap::<String, Vec<String>>::new()),
+        "bookmarks": st.db.kv_get_or("bookmarks", HashMap::<String, Vec<Value>>::new()),
+        "loops": st.db.kv_get_or("loops", HashMap::<String, Vec<Value>>::new()),
+        "samples": st.db.kv_get_or("samples", Vec::<Value>::new()),
+        "history": st.db.kv_get_or("listen_history", Vec::<Value>::new()),
+        "recent": st.db.kv_get_or("history", Vec::<String>::new()),
+        "plays": st.db.kv_get_or("plays", HashMap::<String, i64>::new()),
+        "progress": progress,
+    })
+}
+
+async fn api_backup_get(State(st): State<AppState>) -> Response {
+    let body = json!({
+        "version": "0.4.2",
+        "exported_at": unix_now_ms_backup(),
+        "state": backup_state(&st),
+    });
+    let bytes = serde_json::to_vec_pretty(&body).unwrap_or_else(|_| b"{}".to_vec());
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_static("attachment; filename=\"ghostbox-backup.json\""),
+        )
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn api_backup_post(State(st): State<AppState>, Json(body): Json<Value>) -> Response {
+    let Some(obj) = body.as_object() else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid backup"}))).into_response();
+    };
+    let Some(state) = obj.get("state").and_then(|s| s.as_object()) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid backup"}))).into_response();
+    };
+    let mut restored: Vec<String> = Vec::new();
+    let known = [
+        "favs",
+        "playlists",
+        "smartplaylists",
+        "tags",
+        "bookmarks",
+        "loops",
+        "samples",
+        "plays",
+    ];
+    for key in known {
+        if let Some(v) = state.get(key) {
+            st.db.kv_set(key, v);
+            restored.push(key.to_string());
+        }
+    }
+    if let Some(v) = state.get("history") {
+        let is_log = v.as_array().map(|a| a.iter().any(|e| e.is_object())).unwrap_or(false)
+            || v.as_array().map(|a| a.is_empty()).unwrap_or(false);
+        if is_log {
+            st.db.kv_set("listen_history", v);
+            restored.push("history".to_string());
+        } else if v.as_array().map(|a| a.iter().all(|e| e.is_string())).unwrap_or(false) {
+            st.db.kv_set("history", v);
+            restored.push("recent".to_string());
+        }
+    }
+    if let Some(v) = state.get("recent") {
+        if v.is_array() {
+            st.db.kv_set("history", v);
+            if !restored.iter().any(|k| k == "recent") {
+                restored.push("recent".to_string());
+            }
+        }
+    }
+    if let Some(v) = state.get("listen_history") {
+        if v.is_array() {
+            st.db.kv_set("listen_history", v);
+            if !restored.iter().any(|k| k == "history") {
+                restored.push("history".to_string());
+            }
+        }
+    }
+    if let Some(progress) = state.get("progress").and_then(|p| p.as_object()) {
+        for (k, v) in progress {
+            if k.starts_with("client:") && k.len() <= 80 {
+                st.db.kv_set(k, v);
+            }
+        }
+        restored.push("progress".to_string());
+    }
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "keys": restored}))
+}
+
+async fn api_play(State(st): State<AppState>, Query(q): Query<IdQuery>) -> Response {
+    let id = q.id.unwrap_or_default();
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut new_count = 0_i64;
+    st.db
+        .kv_update("plays", HashMap::<String, i64>::new(), |plays| {
+            let entry = plays.entry(item.id.clone()).or_insert(0);
+            *entry += 1;
+            new_count = *entry;
+        });
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "plays": new_count}))
+}
+
+#[derive(Deserialize)]
+struct RouletteQuery {
+    cat: Option<String>,
+    creator: Option<String>,
+}
+
+async fn api_roulette(State(st): State<AppState>, Query(q): Query<RouletteQuery>) -> Response {
+    let cat = q.cat.unwrap_or_default();
+    let cr = q.creator.unwrap_or_default();
+
+    let hist_vec: Vec<String> = st.db.kv_get_or("history", Vec::new());
+    let recent_start = hist_vec.len().saturating_sub(40);
+    let hist_set: HashSet<&str> = hist_vec[recent_start..].iter().map(|s| s.as_str()).collect();
+
+    let chosen: Option<Arc<TrackItem>> = {
+        let guard = st.index.read().expect("index rwlock poisoned");
+        let pool: Vec<&Arc<TrackItem>> = guard
+            .items
+            .iter()
+            .filter(|e| {
+                (cat.is_empty() || e.cat == cat)
+                    && (cr.is_empty() || e.creator == cr)
+            })
+            .collect();
+
+        let fresh: Vec<&Arc<TrackItem>> = pool
+            .iter()
+            .copied()
+            .filter(|e| !hist_set.contains(e.id.as_str()))
+            .collect();
+        let candidates = if !fresh.is_empty() { &fresh } else { &pool };
+        let mut rng = rand::thread_rng();
+        candidates.choose(&mut rng).map(|e| (*e).clone())
+    };
+
+    json_typed_no_cache(&RouletteResp { item: chosen })
+}
+
+#[derive(Deserialize)]
+struct NewQuery {
+    since: Option<String>,
+}
+
+async fn api_new(State(st): State<AppState>, Query(q): Query<NewQuery>) -> Response {
+    let since: f64 = q
+        .since
+        .as_deref()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let items: Vec<Arc<TrackItem>> = {
+        let guard = st.index.read().expect("index rwlock poisoned");
+        guard
+            .items
+            .iter()
+            .filter(|e| (e.m as f64) > since)
+            .cloned()
+            .collect()
+    };
+    json_typed_no_cache(&NewResp { items, now: unix_now_f64() })
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: Option<String>,
+    creator: Option<String>,
+    cat: Option<String>,
+    limit: Option<String>,
+}
+
+async fn api_search(State(st): State<AppState>, Query(q): Query<SearchQuery>) -> Response {
+    let ql = q.q.unwrap_or_default().to_lowercase();
+    let cr = q.creator.unwrap_or_default();
+    let cat = q.cat.unwrap_or_default();
+    let lim: usize = q
+        .limit
+        .as_deref()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(100);
+
+    let out: Vec<Arc<TrackItem>> = {
+        let guard = st.index.read().expect("index rwlock poisoned");
+        let mut res = Vec::new();
+        for (i, e) in guard.items.iter().enumerate() {
+            if !cr.is_empty() && e.creator != cr {
+                continue;
+            }
+            if !cat.is_empty() && e.cat != cat {
+                continue;
+            }
+            if !ql.is_empty() {
+                let s = &guard.search[i];
+                if !s.title_l.contains(&ql)
+                    && !s.cat_l.contains(&ql)
+                    && !s.creator_l.contains(&ql)
+                {
+                    continue;
+                }
+            }
+            res.push(e.clone());
+            if res.len() >= lim {
+                break;
+            }
+        }
+        res
+    };
+
+    let total = out.len();
+    json_typed_no_cache(&SearchResp { items: out, total })
+}
+
+async fn api_playlists(State(st): State<AppState>) -> Response {
+    let pls: HashMap<String, Vec<String>> = st.db.kv_get_or("playlists", HashMap::new());
+    json_typed_no_cache(&PlaylistsResp { playlists: pls })
+}
+
+#[derive(Deserialize)]
+struct PlaylistBody {
+    action: Option<String>,
+    name: Option<String>,
+    id: Option<String>,
+}
+
+async fn api_playlist_post(
+    State(st): State<AppState>,
+    body: Option<Json<PlaylistBody>>,
+) -> Response {
+    let body = body
+        .map(|b| b.0)
+        .unwrap_or(PlaylistBody {
+            action: None,
+            name: None,
+            id: None,
+        });
+    let action = body.action.unwrap_or_default();
+    let name: String = body
+        .name
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(60)
+        .collect();
+    let idv = body.id.unwrap_or_default();
+
+    let pls = st
+        .db
+        .kv_update("playlists", HashMap::<String, Vec<String>>::new(), |pls| {
+            match action.as_str() {
+                "create" if !name.is_empty() => {
+                    pls.entry(name.clone()).or_default();
+                }
+                "delete" if !name.is_empty() => {
+                    pls.remove(&name);
+                }
+                "add" if !name.is_empty() && !idv.is_empty() => {
+                    let list = pls.entry(name.clone()).or_default();
+                    if !list.contains(&idv) {
+                        list.push(idv.clone());
+                    }
+                }
+                "remove" if !name.is_empty() && !idv.is_empty() => {
+                    if let Some(list) = pls.get_mut(&name) {
+                        list.retain(|x| x != &idv);
+                    }
+                }
+                _ => {}
+            }
+        });
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "playlists": pls}))
+}
+
+#[derive(Deserialize)]
+struct SmartPlaylistBody {
+    action: Option<String>,
+    name: Option<String>,
+    rule: Option<Value>,
+}
+
+async fn api_smartplaylist_post(
+    State(st): State<AppState>,
+    body: Option<Json<SmartPlaylistBody>>,
+) -> Response {
+    let body = body.map(|b| b.0).unwrap_or(SmartPlaylistBody {
+        action: None,
+        name: None,
+        rule: None,
+    });
+    let action = body.action.unwrap_or_default();
+    let name: String = body
+        .name
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(60)
+        .collect();
+    let rule = body.rule.unwrap_or_else(|| json!({}));
+
+    let spl = st
+        .db
+        .kv_update("smartplaylists", Vec::<Value>::new(), |spl| {
+            if action == "delete" {
+                spl.retain(|s| s.get("name").and_then(|v| v.as_str()) != Some(name.as_str()));
+            } else if (action == "create" || action == "update") && !name.is_empty() {
+                spl.retain(|s| s.get("name").and_then(|v| v.as_str()) != Some(name.as_str()));
+                spl.push(json!({"name": name, "rule": rule}));
+            }
+        });
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "smartplaylists": spl}))
+}
+
+#[derive(Deserialize)]
+struct ProgressQuery {
+    client: Option<String>,
+}
+
+
+#[derive(Deserialize)]
+struct BookmarkBody {
+    action: Option<String>,
+    id: Option<String>,
+    bid: Option<String>,
+    pos: Option<f64>,
+    label: Option<String>,
+}
+
+async fn api_bookmarks_get(State(st): State<AppState>) -> Response {
+    let bookmarks: HashMap<String, Vec<Value>> = st.db.kv_get_or("bookmarks", HashMap::new());
+    json_no_cache(json!({"bookmarks": bookmarks}))
+}
+
+async fn api_bookmarks_post(
+    State(st): State<AppState>,
+    body: Option<Json<BookmarkBody>>,
+) -> Response {
+    let body = body.map(|b| b.0).unwrap_or(BookmarkBody {
+        action: None,
+        id: None,
+        bid: None,
+        pos: None,
+        label: None,
+    });
+    let action = body.action.unwrap_or_default();
+    let idv = body.id.unwrap_or_default();
+    let bid = body.bid.unwrap_or_default();
+    let pos = body.pos.unwrap_or(0.0);
+    let label: String = body
+        .label
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(64)
+        .collect();
+
+    let bookmarks = st
+        .db
+        .kv_update("bookmarks", HashMap::<String, Vec<Value>>::new(), |map| {
+            if action == "add" && !idv.is_empty() && pos.is_finite() && pos >= 0.0 {
+                let ts = (unix_now_f64() * 1000.0) as u64;
+                let r: u32 = rand::random();
+                let new_bid = format!("b_{ts:x}_{:04x}", r & 0xffff);
+                let rounded = (pos * 10.0).round() / 10.0;
+                let list = map.entry(idv.clone()).or_default();
+                list.push(json!({"bid": new_bid, "pos": rounded, "label": label}));
+                list.sort_by(|a, b| {
+                    let pa = a.get("pos").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let pb = b.get("pos").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    pa.partial_cmp(&pb).unwrap_or(std::cmp::Ordering::Equal)
+                });
+                if list.len() > 50 {
+                    list.truncate(50);
+                }
+            } else if action == "delete" && !idv.is_empty() && !bid.is_empty() {
+                if let Some(list) = map.get_mut(&idv) {
+                    list.retain(|x| x.get("bid").and_then(|v| v.as_str()) != Some(bid.as_str()));
+                    if list.is_empty() {
+                        map.remove(&idv);
+                    }
+                }
+            }
+        });
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "bookmarks": bookmarks}))
+}
+
+#[derive(Deserialize)]
+struct LoopBody {
+    action: Option<String>,
+    id: Option<String>,
+    lid: Option<String>,
+    a: Option<f64>,
+    b: Option<f64>,
+    label: Option<String>,
+}
+
+async fn api_loops_get(State(st): State<AppState>) -> Response {
+    let loops: HashMap<String, Vec<Value>> = st.db.kv_get_or("loops", HashMap::new());
+    json_no_cache(json!({"loops": loops}))
+}
+
+async fn api_loops_post(
+    State(st): State<AppState>,
+    body: Option<Json<LoopBody>>,
+) -> Response {
+    let body = body.map(|b| b.0).unwrap_or(LoopBody {
+        action: None,
+        id: None,
+        lid: None,
+        a: None,
+        b: None,
+        label: None,
+    });
+    let action = body.action.unwrap_or_default();
+    let idv = body.id.unwrap_or_default();
+    let lid = body.lid.unwrap_or_default();
+    let a = body.a.unwrap_or(0.0);
+    let b = body.b.unwrap_or(0.0);
+    let label: String = body
+        .label
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(64)
+        .collect();
+
+    let loops = st
+        .db
+        .kv_update("loops", HashMap::<String, Vec<Value>>::new(), |map| {
+            if action == "add"
+                && !idv.is_empty()
+                && a.is_finite()
+                && b.is_finite()
+                && a >= 0.0
+                && b > a + 0.4
+            {
+                let ts = (unix_now_f64() * 1000.0) as u64;
+                let r: u32 = rand::random();
+                let new_lid = format!("l_{ts:x}_{:04x}", r & 0xffff);
+                let ra = (a * 10.0).round() / 10.0;
+                let rb = (b * 10.0).round() / 10.0;
+                let list = map.entry(idv.clone()).or_default();
+                list.push(json!({"lid": new_lid, "a": ra, "b": rb, "label": label}));
+                list.sort_by(|x, y| {
+                    let pa = x.get("a").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let pb = y.get("a").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    pa.partial_cmp(&pb).unwrap_or(std::cmp::Ordering::Equal)
+                });
+                if list.len() > 30 {
+                    list.truncate(30);
+                }
+            } else if action == "delete" && !idv.is_empty() && !lid.is_empty() {
+                if let Some(list) = map.get_mut(&idv) {
+                    list.retain(|x| x.get("lid").and_then(|v| v.as_str()) != Some(lid.as_str()));
+                    if list.is_empty() {
+                        map.remove(&idv);
+                    }
+                }
+            }
+        });
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "loops": loops}))
+}
+
+
+#[derive(Deserialize)]
+struct SampleBody {
+    action: Option<String>,
+    id: Option<String>,
+    sid: Option<String>,
+    a: Option<f64>,
+    b: Option<f64>,
+    label: Option<String>,
+    loop_mode: Option<bool>,
+}
+
+async fn api_samples_get(State(st): State<AppState>) -> Response {
+    let samples: Vec<Value> = st.db.kv_get_or("samples", Vec::new());
+    json_no_cache(json!({"samples": samples}))
+}
+
+async fn api_samples_post(
+    State(st): State<AppState>,
+    body: Option<Json<SampleBody>>,
+) -> Response {
+    let body = body.map(|b| b.0).unwrap_or(SampleBody {
+        action: None,
+        id: None,
+        sid: None,
+        a: None,
+        b: None,
+        label: None,
+        loop_mode: None,
+    });
+    let action = body.action.unwrap_or_default();
+    let idv = body.id.unwrap_or_default();
+    let sid = body.sid.unwrap_or_default();
+    let a = body.a.unwrap_or(0.0);
+    let b = body.b.unwrap_or(0.0);
+    let loop_mode = body.loop_mode.unwrap_or(true);
+    let label: String = body
+        .label
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(64)
+        .collect();
+
+    let samples = st
+        .db
+        .kv_update("samples", Vec::<Value>::new(), |list| {
+            if action == "add"
+                && !idv.is_empty()
+                && a.is_finite()
+                && b.is_finite()
+                && a >= 0.0
+                && b > a + 0.4
+            {
+                let ts = (unix_now_f64() * 1000.0) as u64;
+                let r: u32 = rand::random();
+                let new_sid = format!("s_{ts:x}_{:04x}", r & 0xffff);
+                let ra = (a * 10.0).round() / 10.0;
+                let rb = (b * 10.0).round() / 10.0;
+                list.insert(
+                    0,
+                    json!({
+                        "sid": new_sid,
+                        "id": idv,
+                        "a": ra,
+                        "b": rb,
+                        "label": label,
+                        "loop_mode": loop_mode,
+                        "created": ts / 1000,
+                    }),
+                );
+                if list.len() > 200 {
+                    list.truncate(200);
+                }
+            } else if action == "delete" && !sid.is_empty() {
+                list.retain(|x| x.get("sid").and_then(|v| v.as_str()) != Some(sid.as_str()));
+            }
+        });
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "samples": samples}))
+}
+
+#[derive(Deserialize)]
+struct SampleExportQuery {
+    id: Option<String>,
+    a: Option<f64>,
+    b: Option<f64>,
+    name: Option<String>,
+}
+
+/// Pure-Rust proportional MP3 byte-slice fallback when ffmpeg is unavailable.
+fn slice_mp3_bytes_fallback(data: &[u8], dur: f64, a: f64, b: f64) -> Vec<u8> {
+    // Skip ID3v2 header if present
+    let audio_start = if data.len() >= 10 && &data[0..3] == b"ID3" {
+        let sz = (((data[6] & 0x7f) as usize) << 21)
+            | (((data[7] & 0x7f) as usize) << 14)
+            | (((data[8] & 0x7f) as usize) << 7)
+            | ((data[9] & 0x7f) as usize);
+        (10 + sz).min(data.len())
+    } else {
+        0
+    };
+    let audio = &data[audio_start..];
+    if audio.is_empty() || !dur.is_finite() || dur <= 0.0 {
+        return audio.to_vec();
+    }
+    let fa = (a / dur).clamp(0.0, 1.0);
+    let fb = (b / dur).clamp(fa, 1.0);
+    let s = ((audio.len() as f64) * fa) as usize;
+    let e = (((audio.len() as f64) * fb) as usize).max((s + 417).min(audio.len()));
+    audio[s.min(audio.len())..e.min(audio.len())].to_vec()
+}
+
+async fn api_sample_export(
+    State(st): State<AppState>,
+    Query(q): Query<SampleExportQuery>,
+) -> Response {
+    let Some(id) = q.id.filter(|s| !s.is_empty()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let a = q.a.unwrap_or(0.0).max(0.0);
+    let b = q.b.unwrap_or(0.0);
+    if !a.is_finite() || !b.is_finite() || b <= a + 0.2 {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let path = PathBuf::from(&item.p);
+    if !path.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    let label = q
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&item.title);
+    let raw_fname = format!("{label}_{:.0}s-{:.0}s.mp3", a, b);
+    let safe_ascii = sanitize_download_filename(&raw_fname);
+    let encoded = utf8_percent_encode(&raw_fname, RFC5987_ENCODE_SET).to_string();
+    let cd = format!(r#"attachment; filename="{safe_ascii}"; filename*=UTF-8''{encoded}"#);
+
+    // Prefer ffmpeg stream-copy when installed; fall back to pure-Rust byte-range slice
+    let a_str = format!("{a:.3}");
+    let b_str = format!("{b:.3}");
+    let ff_out = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &a_str,
+            "-to",
+            &b_str,
+            "-i",
+        ])
+        .arg(&path)
+        .args(["-c", "copy", "-f", "mp3", "pipe:1"])
+        .output()
+        .await;
+
+    let bytes: Vec<u8> = match ff_out {
+        Ok(out) if out.status.success() && !out.stdout.is_empty() => out.stdout,
+        _ => match tokio::fs::read(&path).await {
+            Ok(raw) => {
+                let dur = if item.dur > 0.0 {
+                    item.dur
+                } else {
+                    crate::media::probe_duration(&path, &st.config.ffprobe_bin)
+                };
+                slice_mp3_bytes_fallback(&raw, dur, a, b)
+            }
+            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        },
+    };
+
+    if bytes.is_empty() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "audio/mpeg")
+        .header(header::CONTENT_LENGTH, bytes.len())
+        .header(header::CONTENT_DISPOSITION, cd)
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from(bytes))
+        .unwrap()
+}
+
+
+#[derive(Deserialize)]
+struct TagsBody {
+    action: Option<String>,
+    id: Option<String>,
+    tag: Option<String>,
+    tags: Option<Vec<String>>,
+    from: Option<String>,
+    to: Option<String>,
+}
+
+fn normalize_tag(raw: &str) -> String {
+    raw.trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(32)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+async fn api_tags_get(State(st): State<AppState>) -> Response {
+    let tags: HashMap<String, Vec<String>> = st.db.kv_get_or("tags", HashMap::new());
+    json_no_cache(json!({"tags": tags}))
+}
+
+async fn api_tags_post(
+    State(st): State<AppState>,
+    body: Option<Json<TagsBody>>,
+) -> Response {
+    let body = body.map(|b| b.0).unwrap_or(TagsBody {
+        action: None,
+        id: None,
+        tag: None,
+        tags: None,
+        from: None,
+        to: None,
+    });
+    let action = body.action.unwrap_or_default();
+    let idv = body.id.unwrap_or_default();
+    let one_tag = normalize_tag(body.tag.as_deref().unwrap_or(""));
+    let multi_tags = body.tags;
+
+    let from_tag = normalize_tag(body.from.as_deref().unwrap_or(""));
+    let to_tag = normalize_tag(body.to.as_deref().unwrap_or(""));
+    let tags = st
+        .db
+        .kv_update("tags", HashMap::<String, Vec<String>>::new(), |map| {
+            // Global tag-manager operations (no track id required)
+            if action == "rename" {
+                if !from_tag.is_empty() && !to_tag.is_empty() {
+                    for list in map.values_mut() {
+                        if list.iter().any(|t| t == &from_tag) {
+                            for t in list.iter_mut() {
+                                if *t == from_tag {
+                                    *t = to_tag.clone();
+                                }
+                            }
+                            list.sort();
+                            list.dedup();
+                            list.truncate(24);
+                        }
+                    }
+                    map.retain(|_, v| !v.is_empty());
+                }
+                return;
+            }
+            if action == "delete" {
+                if !from_tag.is_empty() {
+                    for list in map.values_mut() {
+                        list.retain(|t| t != &from_tag);
+                    }
+                    map.retain(|_, v| !v.is_empty());
+                }
+                return;
+            }
+            if idv.is_empty() {
+                return;
+            }
+            match action.as_str() {
+                "add" if !one_tag.is_empty() => {
+                    let list = map.entry(idv.clone()).or_default();
+                    if !list.contains(&one_tag) && list.len() < 24 {
+                        list.push(one_tag.clone());
+                        list.sort();
+                    }
+                }
+                "remove" if !one_tag.is_empty() => {
+                    if let Some(list) = map.get_mut(&idv) {
+                        list.retain(|t| t != &one_tag);
+                        if list.is_empty() {
+                            map.remove(&idv);
+                        }
+                    }
+                }
+                "set" => {
+                    let mut clean: Vec<String> = multi_tags
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .map(|s| normalize_tag(s))
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    clean.sort();
+                    clean.dedup();
+                    clean.truncate(24);
+                    if clean.is_empty() {
+                        map.remove(&idv);
+                    } else {
+                        map.insert(idv.clone(), clean);
+                    }
+                }
+                _ => {}
+            }
+        });
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "tags": tags}))
+}
+
+#[derive(Deserialize)]
+struct WaveformQuery {
+    id: Option<String>,
+    bins: Option<usize>,
+}
+
+async fn api_waveform(
+    State(st): State<AppState>,
+    Query(q): Query<WaveformQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(id) = q.id.filter(|s| !s.is_empty()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let bins_n = q.bins.unwrap_or(100).clamp(16, 200);
+    let mtime = item.m;
+    let etag = format!("W/\"wf-{}-{}-{}\"", item.id, mtime, bins_n);
+    let etag_hv = HeaderValue::from_str(&etag).unwrap_or_else(|_| HeaderValue::from_static("W/\"wf\""));
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(',').any(|part| part.trim() == etag))
+        .unwrap_or(false)
+    {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, etag_hv)
+            .header(
+                header::CACHE_CONTROL,
+                "private, max-age=604800, stale-while-revalidate=86400",
+            )
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::NOT_MODIFIED.into_response());
+    }
+
+    let path = PathBuf::from(&item.p);
+    if !path.is_file() && crate::media::waveform_cached(&st.db, &id, mtime).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    let bins = crate::media::waveform_for_track(&st, &item.id, mtime, &path, item.dur, bins_n).await;
+    let body = serde_json::to_vec(&json!({"id": id, "bins": bins})).unwrap_or_default();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ETAG, etag_hv)
+        .header(
+            header::CACHE_CONTROL,
+            "private, max-age=604800, stale-while-revalidate=86400",
+        )
+        .body(Body::from(body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn api_progress_get(
+    State(st): State<AppState>,
+    Query(q): Query<ProgressQuery>,
+) -> Response {
+    let cid = q.client.unwrap_or_default();
+    if cid.is_empty() {
+        return json_no_cache(json!({"progress": null}));
+    }
+    let val: Option<Value> = st.db.kv_get(&format!("client:{cid}"));
+    json_no_cache(json!({"progress": val}))
+}
+
+#[derive(Deserialize)]
+struct ProgressBody {
+    client: Option<String>,
+    id: Option<Value>,
+    pos: Option<f64>,
+}
+
+async fn api_progress_post(
+    State(st): State<AppState>,
+    body: Option<Json<ProgressBody>>,
+) -> Response {
+    let body = body.map(|b| b.0).unwrap_or(ProgressBody {
+        client: None,
+        id: None,
+        pos: None,
+    });
+    let cid: String = body
+        .client
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(64)
+        .collect();
+    if !cid.is_empty() {
+        let pos = body.pos.unwrap_or(0.0);
+        let id = body.id.unwrap_or(Value::Null);
+        st.db.kv_set(
+            &format!("client:{cid}"),
+            &json!({"id": id, "pos": pos, "ts": unix_now_f64()}),
+        );
+    }
+    json_no_cache(json!({"ok": true}))
+}
+
+fn tail_chars(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars {
+        s.to_string()
+    } else {
+        chars[chars.len() - max_chars..].iter().collect()
+    }
+}
+
+fn spawn_fetch_task(st: AppState, url: String) {
+    tokio::spawn(async move {
+        let _guard = st.fetch_lock.lock().await;
+        {
+            let mut fs = st.fetch_status.write().unwrap();
+            fs.status = "running".to_string();
+            fs.detail = url.clone();
+            fs.started = Some(unix_now_f64());
+        }
+        st.bump_revision();
+
+        let script = st.config.fetch_cmd.clone();
+        if script.is_empty() {
+            let mut fs = st.fetch_status.write().unwrap();
+            fs.status = "error".to_string();
+            fs.detail = "GHOSTBOX_FETCH_CMD is not configured".to_string();
+            fs.finished = Some(unix_now_f64());
+            st.bump_revision();
+            return;
+        }
+        let res = tokio::time::timeout(
+            Duration::from_secs(1800),
+            Command::new("sh")
+                .arg("-c")
+                .arg(format!("{script} \"$1\""))
+                .arg("ghostbox-hook")
+                .arg(&url)
+                .output(),
+        )
+        .await;
+
+        match res {
+            Ok(Ok(output)) => {
+                let ok = output.status.success();
+                let out_s = String::from_utf8_lossy(&output.stdout);
+                let err_s = String::from_utf8_lossy(&output.stderr);
+                let msg = if !out_s.is_empty() { &out_s } else { &err_s };
+                let mut fs = st.fetch_status.write().unwrap();
+                fs.status = if ok { "done" } else { "error" }.to_string();
+                fs.detail = tail_chars(msg, 300);
+                fs.finished = Some(unix_now_f64());
+            }
+            Ok(Err(e)) => {
+                let mut fs = st.fetch_status.write().unwrap();
+                fs.status = "error".to_string();
+                fs.detail = e.to_string().chars().take(200).collect();
+                fs.finished = Some(unix_now_f64());
+            }
+            Err(_) => {
+                let mut fs = st.fetch_status.write().unwrap();
+                fs.status = "error".to_string();
+                fs.detail = "timeout".to_string();
+                fs.finished = Some(unix_now_f64());
+            }
+        }
+        st.bump_revision();
+
+        let st2 = st.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if scan(&st2.db, &st2.config.lib_dir, None) {
+                st2.reload_index();
+            }
+        })
+        .await;
+    });
+}
+
+fn spawn_add_creator_task(st: AppState, url: String) {
+    tokio::spawn(async move {
+        let _guard = st.add_lock.lock().await;
+        {
+            let mut ads = st.add_status.write().unwrap();
+            ads.status = "running".to_string();
+            ads.detail = url.clone();
+            ads.log.clear();
+        }
+
+        let script = st.config.add_creator_cmd.clone();
+        if script.is_empty() {
+            let mut ads = st.add_status.write().unwrap();
+            ads.status = "error".to_string();
+            ads.log = "GHOSTBOX_ADD_CREATOR_CMD is not configured".to_string();
+            ads.finished = Some(unix_now_f64());
+            return;
+        }
+        let res = tokio::time::timeout(
+            Duration::from_secs(14400),
+            Command::new("sh")
+                .arg("-c")
+                .arg(format!("{script} \"$1\""))
+                .arg("ghostbox-hook")
+                .arg(&url)
+                .output(),
+        )
+        .await;
+
+        match res {
+            Ok(Ok(output)) => {
+                let ok = output.status.success();
+                let out_s = String::from_utf8_lossy(&output.stdout);
+                let err_s = String::from_utf8_lossy(&output.stderr);
+                let msg = if !out_s.is_empty() { &out_s } else { &err_s };
+                let mut ads = st.add_status.write().unwrap();
+                ads.status = if ok { "done" } else { "error" }.to_string();
+                ads.log = tail_chars(msg, 500);
+                ads.finished = Some(unix_now_f64());
+            }
+            Ok(Err(e)) => {
+                let mut ads = st.add_status.write().unwrap();
+                ads.status = "error".to_string();
+                ads.log = e.to_string().chars().take(300).collect();
+                ads.finished = Some(unix_now_f64());
+            }
+            Err(_) => {
+                let mut ads = st.add_status.write().unwrap();
+                ads.status = "error".to_string();
+                ads.log = "timeout".to_string();
+                ads.finished = Some(unix_now_f64());
+            }
+        }
+
+        let st2 = st.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if scan(&st2.db, &st2.config.lib_dir, None) {
+                st2.reload_index();
+            }
+        })
+        .await;
+    });
+}
+
+#[derive(Deserialize)]
+struct UrlQuery {
+    url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UrlBody {
+    url: Option<String>,
+}
+
+async fn api_fetch_get(State(st): State<AppState>, Query(q): Query<UrlQuery>) -> Response {
+    let url = q.url.unwrap_or_default().trim().to_string();
+    if url.is_empty() {
+        let fetch = st.fetch_status.read().unwrap().clone();
+        return json_no_cache(json!({"ok": false, "error": "no url", "fetch": fetch}));
+    }
+    spawn_fetch_task(st, url);
+    json_no_cache(json!({"ok": true, "started": true}))
+}
+
+async fn api_fetch_post(State(st): State<AppState>, body: Option<Json<UrlBody>>) -> Response {
+    let url = body
+        .and_then(|b| b.0.url)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if url.is_empty() {
+        return json_no_cache(json!({"ok": false, "error": "no url"}));
+    }
+    spawn_fetch_task(st, url);
+    json_no_cache(json!({"ok": true, "started": true}))
+}
+
+async fn api_fetch_status(State(st): State<AppState>) -> Response {
+    let fetch = st.fetch_status.read().unwrap().clone();
+    json_no_cache(json!({"fetch": fetch}))
+}
+
+async fn api_addcreator_get(State(st): State<AppState>, Query(q): Query<UrlQuery>) -> Response {
+    let url = q.url.unwrap_or_default().trim().to_string();
+    if url.is_empty() {
+        let add = st.add_status.read().unwrap().clone();
+        return json_no_cache(json!({"ok": false, "error": "no url", "add": add}));
+    }
+    spawn_add_creator_task(st, url);
+    json_no_cache(json!({"ok": true, "started": true}))
+}
+
+async fn api_addcreator_post(State(st): State<AppState>, body: Option<Json<UrlBody>>) -> Response {
+    let url = body
+        .and_then(|b| b.0.url)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if url.is_empty() {
+        return json_no_cache(json!({"ok": false, "error": "no url"}));
+    }
+    spawn_add_creator_task(st, url);
+    json_no_cache(json!({"ok": true, "started": true}))
+}
+
+async fn api_addcreator_status(State(st): State<AppState>) -> Response {
+    let add = st.add_status.read().unwrap().clone();
+    json_no_cache(json!({"add": add}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_range() {
+        assert_eq!(parse_range("bytes=0-99", 1000), Some(Ok((0, 99))));
+        assert_eq!(parse_range("bytes=500-", 1000), Some(Ok((500, 999))));
+        assert_eq!(parse_range("bytes=-100", 1000), Some(Ok((900, 999))));
+        assert_eq!(parse_range("bytes=0-5000", 1000), Some(Ok((0, 999))));
+        assert_eq!(parse_range("bytes=1000-1200", 1000), Some(Err(())));
+        assert_eq!(parse_range("bytes=500-200", 1000), Some(Err(())));
+        assert_eq!(parse_range("bytes=-0", 1000), Some(Err(())));
+        assert_eq!(parse_range("bytes=0-10", 0), Some(Err(())));
+    }
+
+    #[test]
+    fn test_sanitize_download_filename() {
+        assert_eq!(
+            sanitize_download_filename("Hello: World/Test?"),
+            "Hello  World Test.mp3"
+        );
+        // non-ASCII must never reach the Content-Disposition header (panicked before)
+        let s = sanitize_download_filename("No Need To Be Shy ♥");
+        assert!(s.is_ascii(), "{s:?}");
+        assert_eq!(s, "No Need To Be Shy.mp3");
+        assert!(HeaderValue::from_str(&format!(
+            r#"attachment; filename="{s}""#
+        ))
+        .is_ok());
+    }
+}

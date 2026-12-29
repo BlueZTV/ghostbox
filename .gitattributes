@@ -1,0 +1,4 @@
+# The browser client is shipped source. Keep it out of GitHub's language bar
+# so the repo's language is the server: Rust.
+ghostbox-web/* linguist-documentation
+ghostbox-web/* linguist-vendored

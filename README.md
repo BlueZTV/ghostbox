@@ -1,0 +1,189 @@
+# GhostBox
+
+[![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/BlueZTV/ghostbox?color=a06bff&label=release)](https://github.com/BlueZTV/ghostbox/releases)
+[![Docker](https://img.shields.io/badge/Docker-compose%20ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
+[![PWA](https://img.shields.io/badge/PWA-installable-5A0FC8)](ghostbox-web/manifest.webmanifest)
+
+**Self-hosted audio library and PWA player in one Rust binary, reading a folder of MP3s.**
+
+Point it at a library folder and open it in a browser. You get a dark, purple-accented media player with playlists, tags, waveforms, offline playback and a lock-screen remote. No accounts, no cloud, no JS build step. The server is Rust (axum + SQLite) compiled to a ~5 MB binary, and the client is a PWA that installs from the same origin.
+
+GhostBox is built around creator libraries. A folder tree of `<Creator>/<Category>/<Track>.mp3` works for podcast archives, YouTube channels, ASMR, music collections, or anything you can sort by creator.
+
+`+ Add Creator` takes a link. Paste a YouTube channel, playlist or single video, or a URL from any site the bundled [yt-dlp](https://github.com/yt-dlp/yt-dlp) importer (`tools/add_creator.py`) handles, and each item lands as an MP3 with metadata and cover art under `<Creator>/<Category>/`.
+
+## Screenshots
+
+<img src="docs/screenshots/library.png" alt="Library grid" width="860">
+
+<img src="docs/screenshots/now-playing.png" alt="Now Playing" width="860">
+
+| Listening stats | Tag manager |
+|---|---|
+| <img src="docs/screenshots/stats.png" alt="Listening stats with heatmap" width="420"> | <img src="docs/screenshots/tag-manager.png" alt="Tag manager" width="420"> |
+
+<p><img src="docs/screenshots/mobile-library.png" alt="Mobile library" width="240"> &nbsp; <img src="docs/screenshots/mobile-now-playing.png" alt="Mobile Now Playing" width="240"></p>
+
+## Features
+
+### Library and browsing
+- **Folder scan.** Reads `<Creator>/<Category>/.../<Track>.mp3`, `<Creator>/<Track>.mp3` or loose tracks in the root. A `-Library` suffix is stripped from creator names. Rescans run every 15 s, check mtime and size only, and never rebuild the whole index.
+- **Filters and search.** Creator, category, custom tags, favourites, unplayed and offline, plus live search over titles, creators, categories and tags.
+- **Playlists.** Manual playlists and rule-based smart playlists (creator, category, duration, favourites, never played, limit). Drag to reorder the queue, `+ Queue` and `+ Playlist` on every card, multi-select batch actions.
+- **Continue Listening rail, Recently Played, listening stats, Most Played, play counts.**
+- **Roulette.** Play a random track from everything or from the current filter.
+- **Keyboard and mobile.** Ctrl+K command palette, `/` for search, space for play/pause, n and p for next and previous, f for favourite. Phones get a compact layout with numbered filter groups and a Tools menu.
+
+### Playback
+- **HTTP Range streaming** with instant seeking and `?dl=1` downloads.
+- **Waveform scrubber.** 100 bins per track, cached in SQLite, with A-B loop highlighting and jumpable bookmark and loop chips.
+- **A-B loops and bookmarks** saved server-side.
+- **Sample bank.** Save any clip from Now Playing, play it in one tap, chain or loop samples, export it as MP3 with a stream copy.
+- **Sleep timer** (minutes, end of track, 10 s fade), shuffle, repeat (none, all, one) and playback speed from 0.75x to 2x.
+- **Sound shaping.** Volume boost from 0 to +18 dB with a soft limiter, 3-band EQ with presets, ReplayGain 2.0 auto-levelling, live spectrum bars and optional crossfade (off, 2, 4 or 6 s).
+- **Lock-screen and headset controls** through MediaSession: artwork, play/pause, next/prev, seek.
+- **Deep links.** `#track=<id>&t=<sec>` opens straight at a timestamp, and Copy Timestamp Link builds them for you.
+- **Touch extras.** Swipe the mini-player to skip or go back, Keep Screen Awake, next-track preload for near-gapless playback.
+
+### State, sync and offline
+- **SQLite store in WAL mode** for files, favourites, plays, history, playlists, smart playlists, tags, bookmarks, loops and samples, with JSON backup and restore.
+- **Sync Code.** Per-device playback progress under a shared code, so you can resume on another device without an account.
+- **Installable PWA.** Service-worker shell cache and offline track saving. Saved tracks keep HTTP 206 Range support so they still seek, and an offline filter chip lists them.
+- **Add Creator from a URL.** YouTube channels, playlists and videos plus other supported sites, through the bundled `tools/add_creator.py`. Set `GHOSTBOX_ADD_CREATOR_CMD` to use a different importer, or `GHOSTBOX_FETCH_CMD` for a fetch hook.
+- **Creator icons for coverless tracks.** Put `<Creator>.jpg` in the pfp folder and the Tools / Creator Icons toggle swaps the GB placeholder for that picture.
+- **Tag manager.** Tools / Tag Manager lists each tag with its count, renames or deletes across the library, and applies or removes a tag on the current selection.
+- **Smart shuffle.** Shuffle weights picks toward unplayed tracks, with a per-device toggle back to plain random.
+- **Listening heatmap.** A 16-week calendar of minutes played, counted from real playback time.
+- **Housekeeping.** Tools / Rescan Library wakes the scanner. The server writes a nightly SQLite backup at 04:15 and keeps the last 14.
+
+## Performance
+
+It is built to be stupid fast. Measured on a Raspberry Pi 4B with 3,691 tracks (1,600+ minute-long MP3s, 40+ GB):
+
+| What | Number |
+|---|---|
+| Server start to ready (SQLite open, scan, precompress, cache) | 0.27 s |
+| Full library rescan (3,691 files, incremental check) | ~40 ms |
+| `/api/index.json`, 3,691 items, 1.6 MB raw | pre-built and pre-compressed in memory: 181 KB brotli, served in 1 to 3 ms |
+| Repeat index request | 0 bytes, `ETag` then `304 Not Modified` |
+| Audio Range request, first 128 KB | ~1.2 ms, `206` with `Accept-Ranges`, `If-Range`, `TCP_NODELAY` |
+| Cover art | RAM cache plus ETag/304, under 1 ms |
+| Waveform, 100 bins | first build ~4 s (streamed 4 kHz ffmpeg downmix, bounded concurrency, in-flight dedupe), then 1 ms from the SQLite cache with ETag/304 and 7-day `stale-while-revalidate` |
+| Idle footprint | ~20-40 MB RSS, one ~5 MB binary |
+
+The index is serialized once and cached as compressed bytes, so no request rebuilds JSON. It comes from memory with ETag and 304 handling. Hot routes use a typed serializer and skip the intermediate value tree. The browser shell is precompressed with brotli and RAM-cached. SQLite runs in WAL mode with incremental scans and a `kv` table for user state. Playback progress never bumps the index revision, so timestamps do not trigger a recompress. Waveforms stream, cache and revalidate instead of being recomputed, and a background worker pre-warms missing ones between idle moments. No ORM, no browser framework, no build step: one binary, a folder of MP3s and one SQLite file.
+
+## Quick start
+
+```bash
+mkdir -p library
+# put audio under library/ using the layout below
+docker compose up -d
+```
+
+Open http://127.0.0.1:8420. The compose file publishes the port on localhost only.
+
+## Library layout
+
+Point `GHOSTBOX_LIB_DIR` at the library root.
+
+```text
+library/
+  Synthwave/
+    Albums/
+      Night Drive.mp3
+      Deluxe/
+        Bonus.mp3
+    Single.mp3
+  Podcasts/
+    Tech/
+      Episode 1.mp3
+  loose-track.mp3
+```
+
+| Path | Creator | Category |
+|---|---|---|
+| `<Creator>/<Category>/<Track>.mp3` | Creator | Category |
+| `<Creator>/<Category>/<Subfolder>/<Track>.mp3` | Creator | Category |
+| `<Creator>/<Track>.mp3` | Creator | General |
+| `<Track>.mp3` | Library | General |
+
+If a top-level folder ends in `-Library`, that suffix is stripped from the displayed creator name. Otherwise the folder name is used as is.
+
+## Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GHOSTBOX_LIB_DIR` | `./library` (`/library` in Docker) | Library root |
+| `GHOSTBOX_DATA_DIR` | `./data` (`/data` in Docker) | SQLite database and thumbnail cache |
+| `GHOSTBOX_WEB_DIR` | `ghostbox-web` (`/app/ghostbox-web` in Docker) | Frontend files |
+| `GHOSTBOX_BIND` | `0.0.0.0` | Listen address |
+| `GHOSTBOX_PORT` | `8420` | Listen port |
+| `GHOSTBOX_DB_PATH` | `<data>/ghostbox.db` | SQLite path |
+| `GHOSTBOX_ADD_CREATOR_CMD` | `python3 tools/add_creator.py` if present | Command run for `+ Add Creator`, with the submitted URL as `$1`. Defaults to the bundled yt-dlp importer when `tools/add_creator.py` is found. |
+| `GHOSTBOX_FETCH_CMD` | unset | Optional fetch hook, URL as `$1`. |
+| `GHOSTBOX_SCAN_INTERVAL_SECS` | `15` | Background rescan interval |
+| `GHOSTBOX_FFPROBE` | `ffprobe` | ffprobe binary |
+| `GHOSTBOX_BACKUP_DIR` | `<data>/backups` | Nightly SQLite backup folder (04:15 local, plus one at startup if stale) |
+| `GHOSTBOX_BACKUP_KEEP` | `14` | How many nightly DB backups to keep |
+| `GHOSTBOX_PFP_DIR` | `<data>/pfps` | Per-creator images (`<Creator>.jpg`) for the creator icons cover fallback |
+
+## Run without Docker
+
+Needs Rust 1.85+ and, optionally, ffmpeg/ffprobe for durations, waveforms and clip export.
+
+```bash
+cargo build --release --locked
+GHOSTBOX_LIB_DIR=./library GHOSTBOX_DATA_DIR=./data GHOSTBOX_BIND=127.0.0.1 ./target/release/ghostbox
+```
+
+## Agent access (MCP)
+
+`ghostbox-mcp` is a Model Context Protocol server over stdio, built into the release next to `ghostbox`. It speaks to the GhostBox HTTP API, so an AI agent can do things like "add this creator" or "find that track and put it in a playlist". One Rust binary, nothing else to install: the MCP transport is newline-delimited JSON-RPC on stdin/stdout.
+
+| Tool | What it does |
+|---|---|
+| `library_overview` | Library stats: tracks, creators, categories, runtime, favourites, playlists |
+| `list_creators` | Every creator with track count and total runtime |
+| `search` | Search by text, creator or category, returns track ids |
+| `add_creator` | Import a creator from a URL (waits for the import and returns its log) |
+| `add_creator_status` | Current status and log of the import task |
+| `rescan` | Ask the server to rescan the library folder now |
+| `list_playlists` | Playlists and smart playlists with counts |
+| `playlist` | Create or delete a playlist, add or remove a track |
+| `tag_track` | Add or remove a tag on one track |
+| `fav` | Favourite or unfavourite a track |
+
+Register it in any MCP client (Claude Desktop, Hermes, opencode, ...), pointing `command` at the `ghostbox-mcp` binary from the release or at `target/release/ghostbox-mcp` after `cargo build`:
+
+```json
+{
+  "mcpServers": {
+    "ghostbox": {
+      "command": "/path/to/ghostbox-mcp",
+      "env": { "GHOSTBOX_URL": "http://127.0.0.1:8420" }
+    }
+  }
+}
+```
+
+Environment: `GHOSTBOX_URL` is the server base URL (default `http://127.0.0.1:8420`). `GHOSTBOX_TOKEN` is sent as a Bearer token when the server sits behind an authenticating proxy or Cloudflare Access service token.
+
+Try: *"How big is my library? Add this creator: https://www.youtube.com/@channel"* or *"Search for episode 12 and add it to the Podcasts playlist."* Point `GHOSTBOX_URL` at any running GhostBox server.
+
+## Security
+
+GhostBox has no login of its own, so never publish port 8420 straight to the internet. Keep it behind one of these:
+
+- Compose mapping stays at `127.0.0.1:8420:8420` for local-only use.
+- Cloudflare Tunnel with Cloudflare Access: run `cloudflared` on the same host, point the tunnel at `http://127.0.0.1:8420`, and require an Access login (email code, passkey or identity provider) before traffic reaches GhostBox.
+- Tailscale: keep GhostBox on localhost or the tailnet and reach it over Tailscale instead of opening a router port.
+- A reverse proxy such as Caddy: terminate HTTPS there, add authentication, and proxy to `127.0.0.1:8420`.
+
+The library volume is mounted read-only. Application state lives in the `ghostbox_data` volume.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,11 @@
+target/
+*.db
+*.db-wal
+*.db-shm
+.env
+*.zip
+.DS_Store
+Thumbs.db
+previews/
+data/
+library/

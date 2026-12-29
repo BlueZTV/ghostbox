@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050507">
+<meta name="description" content="Self-hosted audio library &amp; PWA player">
+<title>GhostBox</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Ghost<span class="oo">Box</span></h1>
+    <span id="count" class="mono-pill"></span>
+  </div>
+  <div class="searchwrap">
+    <input id="q" type="search" placeholder="Search titles, creators, categories, #tags…" autocomplete="off" spellcheck="false">
+    <kbd class="kbd-hint" aria-hidden="true">/</kbd>
+  </div>
+  <div class="hdr-acts">
+    <button id="addbtn" class="topbtn primary-ghost desk-only" type="button" hidden>+ Add Creator</button>
+    <button id="deskHistoryBtn" class="topbtn desk-only" type="button" title="Listening History">History</button>
+    <button id="deskToolsBtn" class="topbtn desk-only" type="button" aria-haspopup="menu" aria-expanded="false" title="Tools &amp; more">••• Tools</button>
+  </div>
+</header>
+
+<div id="newbar"></div>
+<div id="resumebar"></div>
+
+<!-- Mobile single-row architectural control bar -->
+<div id="mobCtrlBar" class="mob-ctrl-bar">
+  <button id="mobFilterToggle" class="mc-btn" type="button" aria-expanded="false" aria-controls="toolbar">
+    <span>Filters</span><span id="mobFilterBadge" class="mc-badge" hidden>0</span><span class="mc-chev" aria-hidden="true">▾</span>
+  </button>
+  <button id="mobSamplesToggle" class="mc-btn" type="button">
+    <span>Samples</span><span id="mobSamplesCnt" class="mc-cnt">0</span>
+  </button>
+  <button id="mobToolsBtn" class="mc-btn mc-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Tools menu">•••</button>
+</div>
+
+<!-- Grouped Blood-editorial Filter Drawer (collapsed on mobile, inline on desktop) -->
+<div id="toolbar">
+  <div class="tb-group tb-browse">
+    <span class="tb-kicker">01 / Browse</span>
+    <div class="tb-grid">
+      <label class="fwrap">
+        <span class="flabel">Creator</span>
+        <select id="selCreator" class="fsel" aria-label="Creator"></select>
+      </label>
+      <label class="fwrap">
+        <span class="flabel">Category</span>
+        <select id="selCat" class="fsel" aria-label="Category"></select>
+      </label>
+      <label class="fwrap" id="tagFilterWrap" hidden>
+        <span class="flabel">Tag</span>
+        <select id="selTag" class="fsel" aria-label="Tag"></select>
+      </label>
+    </div>
+  </div>
+
+  <div class="tb-group tb-views">
+    <span class="tb-kicker">02 / Views</span>
+    <div class="seg-strip">
+      <button id="favchip" class="toolbtn" type="button">Favourites</button>
+      <button id="unplayedChip" class="toolbtn" type="button">Unplayed</button>
+      <button id="offlineChip" class="toolbtn" type="button">Offline (0)</button>
+    </div>
+  </div>
+
+  <div class="tb-group tb-sort">
+    <span class="tb-kicker">03 / Sort</span>
+    <div class="tb-sort-row">
+      <select id="sort" class="fsel" aria-label="Sort">
+        <option value="default">Sort: Default</option>
+        <option value="new">Sort: Newest</option>
+        <option value="title">Sort: Title A→Z</option>
+        <option value="long">Sort: Longest</option>
+        <option value="short">Sort: Shortest</option>
+        <option value="played">Sort: Most Played</option>
+        <option value="recent">Sort: Recently Played</option>
+      </select>
+      <button id="filtclear" class="toolbtn clear" type="button" hidden>Reset</button>
+    </div>
+  </div>
+
+  <div class="tb-group tb-meta desk-only">
+    <span id="showinfo" class="mono-stat"></span>
+    <button id="samplesBtn" class="toolbtn" type="button" title="Saved audio samples">Samples (<span id="samplesCount">0</span>)</button>
+  </div>
+</div>
+
+<!-- Compact hairline Tools dropdown (shared on mobile & desktop) -->
+<dialog id="historyDlg" class="dlg history-dlg" aria-label="Listening History">
+  <div class="hist-head">
+    <div>
+      <span class="hist-kicker">Listening History</span>
+    </div>
+    <div class="hist-head-acts">
+      <button id="historyClear" class="mini" type="button">Clear All</button>
+      <button id="historyClose" class="mini" type="button">Close</button>
+    </div>
+  </div>
+  <div id="historyBody" class="hist-body"></div>
+</dialog>
+
+<dialog id="backupDlg" class="dlg history-dlg" aria-label="Backup and Restore">
+  <div class="hist-head">
+    <span class="hist-kicker">Backup / Restore</span>
+    <button id="backupClose" class="mini" type="button">Close</button>
+  </div>
+  <div class="backup-body">
+    <p class="backup-note">Save favourites, playlists, tags, bookmarks, loops, samples, history, plays, and progress as one JSON file.</p>
+    <button id="backupExport" class="mini" type="button">↓ Export Backup (.json)</button>
+    <button id="backupRestore" class="mini" type="button">↑ Restore Backup (.json)</button>
+    <input id="backupFile" type="file" accept=".json,application/json" hidden>
+  </div>
+</dialog>
+
+<div id="toolsMenu" class="tools-menu" role="menu" hidden>
+  <div class="sm-head">Tools</div>
+  <button id="selectBtn" type="button" role="menuitem">Select Tracks</button>
+  <button id="historyBtn" type="button" role="menuitem">History</button>
+  <button id="statsBtn" type="button" role="menuitem">Listening Stats</button>
+  <button id="rescanBtn" type="button" role="menuitem">Rescan Library</button>
+  <button id="pfpBtn" type="button" role="menuitem" aria-pressed="false">Creator Icons: Off</button>
+  <button id="smartBtn" type="button" role="menuitem" aria-pressed="true">Smart Shuffle: On</button>
+  <button id="titleBtn" type="button" role="menuitem" aria-pressed="true">Title Shows Track: On</button>
+  <button id="tagsBtn" type="button" role="menuitem">Tag Manager</button>
+  <button id="syncbtn" type="button" role="menuitem">Sync Devices</button>
+  <button id="backupBtn" type="button" role="menuitem">Backup / Restore</button>
+  <button id="copyLinkBtn" type="button" role="menuitem">Copy Timestamp Link</button>
+  <button id="wakeLockBtn" type="button" role="menuitem" aria-pressed="false">Keep Screen Awake: Off</button>
+  <button id="menuKeysBtn" type="button" role="menuitem">Keyboard Shortcuts</button>
+  <button id="menuAddBtn" type="button" role="menuitem" class="mob-only" hidden>+ Add Creator</button>
+</div>
+
+<div id="playlists">
+  <span class="glabel">Playlists</span>
+  <span id="plchips"></span>
+  <button id="newpl" class="pl-act" type="button">+ New</button>
+  <button id="newsmart" class="pl-act" type="button">+ Smart</button>
+  <span id="plviewinfo"></span>
+</div>
+
+<div id="activeFilters" aria-label="Active filters" hidden></div>
+
+<section id="continueRail" class="cont-rail" aria-label="Continue Listening" hidden>
+  <div class="cont-head">
+    <span class="glabel">Continue Listening</span>
+    <span id="contCount" class="mono-stat"></span>
+  </div>
+  <div id="contList" class="cont-list"></div>
+</section>
+
+<section id="samplesPanel" class="samples-panel" aria-label="Samples Soundboard" hidden>
+  <div class="samples-head">
+    <span class="glabel">Samples Bank</span>
+    <span id="samplesHint" class="mono-stat">One-tap loop, chain, or export MP3</span>
+    <button id="chainPlayBtn" class="mini acc" type="button">▶ Play Chain</button>
+    <button id="chainLoopBtn" class="mini" type="button" title="Loop sample chain">Loop</button>
+    <button id="chainStopBtn" class="mini" type="button" hidden>■ Stop</button>
+    <button id="samplesClose" class="mini" type="button">← Library</button>
+  </div>
+  <div id="samplesGrid" class="samples-grid"></div>
+</section>
+
+<main id="grid" aria-live="polite">
+  <div class="skel-card" aria-hidden="true"><div class="skel-thumb"></div><div class="skel-lines"><div class="skel-bar w70"></div><div class="skel-bar w45"></div></div></div>
+  <div class="skel-card" aria-hidden="true"><div class="skel-thumb"></div><div class="skel-lines"><div class="skel-bar w80"></div><div class="skel-bar w50"></div></div></div>
+  <div class="skel-card" aria-hidden="true"><div class="skel-thumb"></div><div class="skel-lines"><div class="skel-bar w65"></div><div class="skel-bar w40"></div></div></div>
+  <div class="skel-card" aria-hidden="true"><div class="skel-thumb"></div><div class="skel-lines"><div class="skel-bar w75"></div><div class="skel-bar w55"></div></div></div>
+</main>
+
+<div id="batchBar" class="batch-bar" hidden>
+  <span id="batchCount" class="batch-cnt">0 selected</span>
+  <button id="batchQueue" class="mini" type="button">+ Queue All</button>
+  <button id="batchPl" class="mini" type="button">+ Playlist</button>
+  <button id="batchOffline" class="mini" type="button">↓ Offline</button>
+  <button id="batchClear" class="mini" type="button">Clear</button>
+  <button id="batchDone" class="mini primary" type="button">Done</button>
+</div>
+
+<div id="roulettebar">
+  <button id="roulette" type="button">Roulette (View)</button>
+  <button id="rouletteall" type="button">Roulette (All)</button>
+  <button id="playall" type="button">Play All Shown</button>
+</div>
+
+<div id="sheetbackdrop"></div>
+<section id="queuesheet" aria-label="Queue">
+  <div class="sheethead">
+    <div class="grab"></div>
+    <b>Queue (<span id="qcount">0</span>)</b>
+    <span id="qsum"></span>
+    <button id="qshuffle" class="mini" type="button">Shuffle</button>
+    <button id="qclear" class="mini" type="button">Clear</button>
+    <button id="qclose" class="mini" type="button">Close</button>
+  </div>
+  <div id="queueList"></div>
+</section>
+
+<div id="npBackdrop" hidden></div>
+<section id="npSheet" role="dialog" aria-label="Now Playing" hidden>
+  <div class="np-grab" aria-hidden="true"></div>
+  <div class="np-head">
+    <span class="np-label">Now Playing</span>
+    <button id="npClose" class="mini" type="button" aria-label="Collapse Now Playing">Close</button>
+  </div>
+  <div class="np-body">
+    <div id="npArtWrap" class="np-artwrap">
+      <img id="npArt" src="/placeholder.svg" alt="" width="240" height="240">
+      <span id="npArtMono" class="thumb-mono np-mono">GB</span>
+      <canvas id="npViz" class="np-viz" width="240" height="44" aria-hidden="true" hidden></canvas>
+    </div>
+
+    <div class="np-meta">
+      <h2 id="npTitle">Nothing Playing</h2>
+      <div id="npSub" class="np-sub"></div>
+    </div>
+
+    <div class="np-prog">
+      <div id="npProgWrap" class="has-wave" role="slider" aria-label="Seek" tabindex="0">
+        <canvas id="npWave" class="np-wave" width="340" height="40" aria-hidden="true"></canvas>
+        <div class="np-progtrack"><div id="npProgFill"></div></div>
+        <div class="ab-range" id="abRangeNp" hidden></div>
+        <span class="ab-mark ab-a" id="abMarkANp" hidden>A</span>
+        <span class="ab-mark ab-b" id="abMarkBNp" hidden>B</span>
+        <div id="npBmTicks" class="bm-ticks" aria-hidden="true"></div>
+        <div id="npProgThumb"></div>
+      </div>
+      <div class="np-times">
+        <span id="npCur">0:00</span>
+        <span id="npRem">-0:00</span>
+      </div>
+    </div>
+
+    <div class="np-transport">
+      <button id="npBack15" class="np-btn skip" type="button" title="Back 15 seconds">-15s</button>
+      <button id="npPrev" class="np-btn" type="button" title="Restart Track" aria-label="Restart Track"></button>
+      <button id="npPlay" class="np-btn main" type="button" title="Play/Pause" aria-label="Play/Pause"></button>
+      <button id="npNext" class="np-btn" type="button" title="Next" aria-label="Next"></button>
+      <button id="npFwd30" class="np-btn skip" type="button" title="Forward 30 seconds">+30s</button>
+    </div>
+
+    <!-- Clean 4-button Essentials Row -->
+    <div class="np-essentials">
+      <button id="npFav" class="pbtn" type="button" title="Favourite" aria-label="Favourite"></button>
+      <button id="npSpeedQuick" class="pbtn txt" type="button" title="Playback speed">1×</button>
+      <button id="npAbBtn" class="pbtn txt ab-btn" type="button" title="A–B loop" aria-label="A–B loop">A–B</button>
+      <button id="npQueue" class="pbtn" type="button" title="Queue" aria-label="Queue"></button>
+    </div>
+
+    <!-- Collapsed-by-default grouped More Controls drawer -->
+    <div class="np-drawer">
+      <button id="npMoreBtn" class="np-more-btn" type="button" aria-expanded="false" aria-controls="npMoreBody">
+        <span id="npMoreChev" aria-hidden="true">▾</span>
+        <span>More Controls · Loops / FX / Track</span>
+      </button>
+
+      <div id="npMoreBody" class="np-more-body" hidden>
+        <div class="np-tabs np-tabs-3" role="tablist">
+          <button id="tabMarkers" class="np-tab on" type="button" role="tab" aria-selected="true">Clips &amp; Loops</button>
+          <button id="tabFx" class="np-tab" type="button" role="tab" aria-selected="false">Audio FX</button>
+          <button id="tabTrack" class="np-tab" type="button" role="tab" aria-selected="false">Track</button>
+        </div>
+
+        <!-- Tab 1: Clips & Loops -->
+        <div id="paneMarkers" class="np-pane">
+          <div id="npAbStrip" class="np-ab" hidden>
+            <div class="ab-end">
+              <button type="button" class="ab-nudge" data-ab="A" data-d="-1" aria-label="Nudge A back 1 second">−1s</button>
+              <button type="button" class="ab-pill" id="npAbA" title="Jump to A">A --:--</button>
+              <button type="button" class="ab-nudge" data-ab="A" data-d="1" aria-label="Nudge A forward 1 second">+1s</button>
+            </div>
+            <div class="ab-end">
+              <button type="button" class="ab-nudge" data-ab="B" data-d="-1" aria-label="Nudge B back 1 second">−1s</button>
+              <button type="button" class="ab-pill" id="npAbB" title="Jump to B">B --:--</button>
+              <button type="button" class="ab-nudge" data-ab="B" data-d="1" aria-label="Nudge B forward 1 second">+1s</button>
+            </div>
+            <button type="button" id="npSetA" class="mini" title="Set A to current time">Set A</button>
+            <button type="button" id="npSetB" class="mini" title="Set B to current time">Set B</button>
+            <button type="button" id="npLoopSave" class="mini" title="Save A–B loop">Save</button>
+            <button type="button" id="npSampleSave" class="mini acc" title="Save to global Samples bank">+ Sample</button>
+            <button type="button" id="npSampleDl" class="mini" title="Export clip as MP3">↓ MP3</button>
+            <button type="button" id="npAbClear" class="mini" aria-label="Clear A–B loop">×</button>
+          </div>
+          <div class="mk-add">
+            <input id="bmLabel" type="text" maxlength="48" placeholder="Bookmark or sample label…" autocomplete="off">
+            <button id="bmAddBtn" class="mini acc" type="button">+ Mark</button>
+            <button id="mkSampleBtn" class="mini" type="button" title="Save 10s or A–B clip as Sample">+ Sample</button>
+            <button id="mkSampleDl" class="mini" type="button" title="Download MP3 clip">↓ MP3</button>
+          </div>
+          <div class="mk-sec">
+            <span class="mk-title">Bookmarks</span>
+            <div id="bmList" class="mk-chips"></div>
+          </div>
+          <div class="mk-sec">
+            <span class="mk-title">Saved Loops</span>
+            <div id="loopList" class="mk-chips"></div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Audio FX -->
+        <div id="paneFx" class="np-pane" hidden>
+          <div class="mk-sec">
+            <span class="mk-title">Playback Speed</span>
+            <div class="np-speeds" id="npSpeeds" role="group" aria-label="Playback speed">
+              <button type="button" class="spd-btn" data-rate="0.75">0.75×</button>
+              <button type="button" class="spd-btn" data-rate="1">1×</button>
+              <button type="button" class="spd-btn" data-rate="1.25">1.25×</button>
+              <button type="button" class="spd-btn" data-rate="1.5">1.5×</button>
+              <button type="button" class="spd-btn" data-rate="2">2×</button>
+            </div>
+          </div>
+          <div class="fx-toggles">
+            <label class="fx-chk switch-row"><input id="fxEnable" class="gb-switch" type="checkbox"><span>Enable EQ / FX</span></label>
+            <label class="fx-chk switch-row"><input id="fxRg" class="gb-switch" type="checkbox"><span>ReplayGain <span id="fxRgInfo" class="mono-stat"></span></span></label>
+            <label class="fx-chk switch-row"><input id="fxViz" class="gb-switch" type="checkbox"><span>Spectrum</span></label>
+          </div>
+          <div id="fxPresets" class="fx-presets" role="group" aria-label="EQ Presets">
+            <button type="button" class="mini" data-preset="flat">Flat</button>
+            <button type="button" class="mini" data-preset="bass">Warm Bass</button>
+            <button type="button" class="mini" data-preset="voice">Voice</button>
+            <button type="button" class="mini" data-preset="night">Late Night</button>
+            <button type="button" class="mini" data-preset="crisp">Crisp</button>
+          </div>
+          <div class="fx-sliders">
+            <label class="fx-row"><span>Bass</span><input id="eqBass" type="range" min="-12" max="12" step="0.5" value="0"><output id="eqBassVal">0 dB</output></label>
+            <label class="fx-row"><span>Mid</span><input id="eqMid" type="range" min="-12" max="12" step="0.5" value="0"><output id="eqMidVal">0 dB</output></label>
+            <label class="fx-row"><span>Treble</span><input id="eqTreble" type="range" min="-12" max="12" step="0.5" value="0"><output id="eqTrebleVal">0 dB</output></label>
+            <label class="fx-row fx-row-boost"><span class="fx-lbl">Boost <em id="fxLimBadge" class="lim-badge" hidden>LIMITER</em></span><input id="eqBoost" type="range" min="0" max="18" step="0.5" value="0"><output id="eqBoostVal">0.0 dB</output></label>
+          </div>
+          <div class="xfade-row">
+            <span class="mk-title">Crossfade</span>
+            <div id="xfadeBtns" class="fx-presets" role="group" aria-label="Crossfade duration">
+              <button type="button" class="mini" data-xf="0">Off</button>
+              <button type="button" class="mini" data-xf="2">2s</button>
+              <button type="button" class="mini" data-xf="4">4s</button>
+              <button type="button" class="mini" data-xf="6">6s</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Track (Tags, Shuffle, Repeat, Sleep, Offline) -->
+        <div id="paneTrack" class="np-pane" hidden>
+          <div class="mk-sec">
+            <span class="mk-title">Custom Tags</span>
+            <div class="np-tags-row">
+              <div id="npTags" class="np-tags"></div>
+              <div class="np-tag-add">
+                <input id="npTagInput" type="text" list="allTagsDatalist" maxlength="32" placeholder="+ tag…" autocomplete="off" aria-label="Add custom tag">
+                <button id="npTagBtn" class="mini" type="button">+</button>
+              </div>
+              <datalist id="allTagsDatalist"></datalist>
+            </div>
+          </div>
+          <div class="mk-sec">
+            <span class="mk-title">Playback &amp; Offline</span>
+            <div class="np-track-grid">
+              <button id="npShuf" class="pbtn" type="button" title="Shuffle" aria-label="Shuffle"></button>
+              <button id="npRep" class="pbtn" type="button" title="Repeat" aria-label="Repeat"></button>
+              <button id="npSleep" class="pbtn txt" type="button" title="Sleep Timer" aria-label="Sleep Timer"></button>
+              <button id="npOffline" class="pbtn txt" type="button" title="Save offline" aria-label="Save offline">↓</button>
+              <button id="npCopyLink" class="mini" type="button" title="Copy timestamp link">Copy Timestamp Link</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div id="sleepMenu" class="sleep-menu" role="menu" hidden>
+  <div class="sm-head">Sleep Timer</div>
+  <button type="button" role="menuitem" data-sleep="0">Off</button>
+  <button type="button" role="menuitem" data-sleep="15">15 min</button>
+  <button type="button" role="menuitem" data-sleep="30">30 min</button>
+  <button type="button" role="menuitem" data-sleep="45">45 min</button>
+  <button type="button" role="menuitem" data-sleep="60">60 min</button>
+  <button type="button" role="menuitem" data-sleep="eot">End of track</button>
+</div>
+
+<div id="toast" role="status" aria-live="polite" hidden>
+  <span id="toastMsg"></span>
+  <button id="toastUndo" type="button" hidden>Undo</button>
+</div>
+
+<audio id="audio" preload="metadata"></audio>
+<audio id="audioB" preload="auto" aria-hidden="true"></audio>
+<audio id="preloader" preload="auto" aria-hidden="true"></audio>
+
+<div id="player">
+  <div class="pltop">
+    <div id="plExpandArea" class="pl-expand" role="button" tabindex="0" aria-label="Open Now Playing">
+      <span class="pl-thumb">
+        <img id="art" src="/placeholder.svg" alt="" width="48" height="48">
+        <canvas id="miniSpec" class="mini-spec" width="96" height="28" aria-hidden="true" hidden></canvas>
+      </span>
+      <div id="pinfo">
+        <div id="ptitle"></div>
+        <div id="psub"></div>
+      </div>
+      <span class="pl-chev" aria-hidden="true">⌃</span>
+    </div>
+    <div class="ctrls">
+      <button id="shufb" class="pbtn" type="button" title="Shuffle" aria-label="Shuffle"></button>
+      <button id="prevb" class="pbtn" type="button" title="Restart Track" aria-label="Restart Track"></button>
+      <button id="playb" class="pbtn main" type="button" title="Play/Pause" aria-label="Play/Pause"></button>
+      <button id="nextb" class="pbtn" type="button" title="Next" aria-label="Next"></button>
+      <button id="repeatb" class="pbtn" type="button" title="Repeat" aria-label="Repeat"></button>
+      <button id="speedb" class="pbtn txt" type="button" title="Playback Speed">1×</button>
+      <button id="sleepb" class="pbtn txt" type="button" title="Sleep Timer" aria-label="Sleep Timer"></button>
+      <button id="fav" class="pbtn" type="button" title="Favourite" aria-label="Favourite"></button>
+      <button id="qbtn" class="pbtn" type="button" title="Queue" aria-label="Queue"></button>
+      <button id="abBtn" class="pbtn txt ab-btn" type="button" title="A–B loop" aria-label="A–B loop">A–B</button>
+    </div>
+  </div>
+  <div class="plprog">
+    <span id="tcur">0:00</span>
+    <div id="progwrap" role="slider" aria-label="Seek" tabindex="0">
+      <div id="progtrack"><div id="progfill"></div></div>
+      <div class="ab-range" id="abRangeMini" hidden></div>
+      <span class="ab-mark ab-a" id="abMarkAMini" hidden>A</span>
+      <span class="ab-mark ab-b" id="abMarkBMini" hidden>B</span>
+      <div id="progthumb"></div>
+    </div>
+    <span id="tdur">0:00</span>
+  </div>
+</div>
+
+<dialog id="adddlg" class="blood-dlg">
+  <div class="dlg-kicker">01 / Library Import</div>
+  <h3>Add Creator</h3>
+  <p class="dlgnote">Paste a creator link — a YouTube channel, playlist or video, or any site the importer supports.</p>
+  <label class="dlg-field">
+    <span class="flabel">Creator URL</span>
+    <div class="add-input-row">
+      <input id="addurl" type="url" placeholder="https://www.youtube.com/@channel" autocomplete="off" spellcheck="false">
+      <button type="button" id="addpaste" class="mini ghost" title="Paste URL from clipboard">Paste</button>
+    </div>
+    <span class="add-hint">YouTube channels, playlists and videos, plus other supported sites · Press Enter to start</span>
+  </label>
+  <div id="addstat" class="add-stat" aria-live="polite"></div>
+  <div class="dlgbtns">
+    <button type="button" id="addcancel" class="ghost">Cancel</button>
+    <button type="button" id="addgo" class="primary">Add Creator</button>
+  </div>
+</dialog>
+
+<dialog id="pldlg" class="blood-dlg">
+  <div class="dlg-kicker">01 / Playlist</div>
+  <h3 id="pldlgTitle">Add To Playlist</h3>
+  <div id="pldlgList" class="row"></div>
+  <input id="pldlgName" placeholder="Or type a new playlist name" autocomplete="off">
+  <div class="dlgbtns">
+    <button type="button" id="pldlgCancel" class="ghost">Cancel</button>
+    <button type="button" id="pldlgOk" class="primary">Save</button>
+  </div>
+</dialog>
+
+<dialog id="smartdlg" class="blood-dlg">
+  <div class="dlg-kicker">01 / Smart Rule</div>
+  <h3>New Smart Playlist</h3>
+  <div class="sgrid">
+    <input id="smname" placeholder="Name (e.g. Long tracks)" autocomplete="off">
+    <select id="smcreator" class="fsel"><option value="">Any Creator</option></select>
+    <select id="smcat" class="fsel"><option value="">Any Category</option></select>
+    <div class="sgrid-nums">
+      <input id="smmin" type="number" min="0" placeholder="Min min" inputmode="decimal">
+      <input id="smmax" type="number" min="0" placeholder="Max min" inputmode="decimal">
+      <input id="smlimit" type="number" min="0" placeholder="Limit" inputmode="numeric">
+    </div>
+    <div class="sgrid-switches">
+      <label class="chk switch-row"><input type="checkbox" id="smnever" class="gb-switch"><span>Never Played Only</span></label>
+      <label class="chk switch-row"><input type="checkbox" id="smfav" class="gb-switch"><span>Favourites Only</span></label>
+    </div>
+  </div>
+  <div class="dlgbtns">
+    <button type="button" id="smcancel" class="ghost">Cancel</button>
+    <button type="button" id="smok" class="primary">Save</button>
+  </div>
+</dialog>
+
+<dialog id="syncdlg" class="blood-dlg">
+  <div class="dlg-kicker">01 / Device Sync</div>
+  <h3>Sync Devices</h3>
+  <p class="dlgnote">No account needed. Favourites, playlists, and play counts are already shared by this server — only playback progress is per-device. Use the same code on your other device to share it.</p>
+  <div class="synccode"><span id="syncode">…</span><button type="button" id="synccopy" class="mini">Copy</button></div>
+  <input id="syncinput" placeholder="Or enter a code from your other device" autocomplete="off">
+  <div id="syncstat"></div>
+  <div class="dlgbtns">
+    <button type="button" id="synccancel" class="ghost">Cancel</button>
+    <button type="button" id="synclink" class="primary">Use This Code</button>
+  </div>
+</dialog>
+
+<dialog id="tagDlg" class="stats-dlg">
+  <div class="dlg-top">
+    <h3>Tag Manager</h3>
+    <button type="button" id="tagClose" class="mini">✕</button>
+  </div>
+  <div class="tagbulk">
+    <input id="tagBulkName" type="search" placeholder="Tag name for selected tracks…" autocomplete="off" spellcheck="false">
+    <button type="button" id="tagBulkApply" class="primary">Apply to Selected</button>
+    <button type="button" id="tagBulkRemove" class="mini">Remove from Selected</button>
+    <span id="tagBulkHint" class="mono-stat"></span>
+  </div>
+  <div id="tagMgrBody" class="stats-body"></div>
+</dialog>
+
+<dialog id="statsDlg" class="stats-dlg">
+  <div class="dlg-top">
+    <h3>Listening Stats</h3>
+    <button type="button" id="statsClose" class="mini">✕</button>
+  </div>
+  <div id="statsBody" class="stats-body"></div>
+</dialog>
+
+<dialog id="cmdDlg" class="cmd-dlg">
+  <input id="cmdInput" type="search" placeholder="Jump to track, creator, category, #tag, sample, or action…" autocomplete="off" spellcheck="false">
+  <div id="cmdList" class="cmd-list" role="listbox"></div>
+</dialog>
+
+<dialog id="keysDlg" class="keys-dlg">
+  <div class="dlg-top">
+    <h3>Keyboard Shortcuts</h3>
+    <button type="button" id="keysClose" class="mini">✕</button>
+  </div>
+  <div class="keys-grid">
+    <div><kbd>Space</kbd><span>Play / Pause</span></div>
+    <div><kbd>←</kbd> / <kbd>→</kbd><span>Seek −15s / +15s</span></div>
+    <div><kbd>N</kbd><span>Next track</span></div>
+    <div><kbd>L</kbd><span>Cycle A–B Loop</span></div>
+    <div><kbd>B</kbd><span>Add Bookmark</span></div>
+    <div><kbd>F</kbd><span>Toggle Favourite</span></div>
+    <div><kbd>M</kbd><span>Mute / Unmute</span></div>
+    <div><kbd>/</kbd><span>Focus Search</span></div>
+    <div><kbd>Ctrl+K</kbd><span>Command Palette</span></div>
+    <div><kbd>?</kbd><span>This Cheatsheet</span></div>
+  </div>
+</dialog>
+
+<script src="/app.js"></script>
+</body>
+</html>

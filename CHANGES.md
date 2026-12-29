@@ -1,0 +1,73 @@
+# GhostBox 0.4.7
+
+- **MCP server in Rust**: `src/bin/ghostbox-mcp.rs` builds the `ghostbox-mcp` binary (ureq + serde_json,
+  no Python). Same stdio MCP tools as before: `library_overview`, `list_creators`, `search`,
+  `add_creator`, `add_creator_status`, `rescan`, `list_playlists`, `playlist`, `tag_track`, `fav`.
+  Docker image ships it next to `ghostbox`; README config points at the binary.
+
+# GhostBox 0.4.6
+
+- **Agent access (MCP)**: `tools/mcp_server.py`, a zero-dependency MCP stdio server over the HTTP
+  API. Tools: `library_overview`, `list_creators`, `search`, `add_creator` (imports a creator from a
+  URL and waits for the log), `add_creator_status`, `rescan`, `list_playlists`, `playlist`,
+  `tag_track`, `fav`. Configure with `GHOSTBOX_URL` (and optional `GHOSTBOX_TOKEN`); README has a
+  ready-made client config.
+
+# GhostBox 0.4.5
+
+- **Extra creator import support**: `tools/add_creator.py` also handles additional profile-style audio
+  hosting sites that yt-dlp has no extractor for. It lists the profile, downloads each item, transcodes
+  to MP3 with ID3 title/artist/source tags, and files it under `<Creator>/<Category>/`. Re-runs skip
+  items already on disk.
+
+# GhostBox 0.4.4
+
+- **Add Creator from YouTube (and other sites)**: bundled `tools/add_creator.py` uses yt-dlp to import
+  a YouTube channel, playlist or single video, or any site yt-dlp supports, into
+  `<Creator>/<Category>/<Title>.mp3` (metadata + cover art embedded). `GHOSTBOX_ADD_CREATOR_CMD`
+  defaults to this script when `tools/add_creator.py` sits next to the install; Docker image now
+  ships python3 + yt-dlp.
+- Add Creator dialog wording is site-neutral (no site named); it still accepts any supported URL.
+- **Tools → Title Shows Track: On/Off**. Per-device toggle for the tab title showing the
+  currently playing track (`▶ / ⏸ Track — GhostBox`); default on.
+- Destination category follows the source when not set: YouTube / SoundCloud / Bandcamp / General.
+
+# GhostBox 0.4.3
+
+- Repository: `BlueZTV/ghostbox`. The GB monogram placeholder is unchanged.
+- The page title shows the now-playing track (`▶ / ⏸ Track — GhostBox`), reverting to the base
+  title when nothing is loaded.
+- Creator icons for coverless tracks: drop `<Creator>.jpg` in the pfp folder and toggle
+  *Creator Icons* in Tools (per-device; the GB monogram placeholder is the default).
+- Tag manager (rename / delete / bulk tag selected), smart-vs-random shuffle toggle, and a
+  16-week listening heatmap in Stats.
+- `/api/index.json` no longer serializes the absolute path or the relative path (smaller payload,
+  nothing about the host's filesystem layout leaks).
+
+# GhostBox 0.4.2
+
+Open-source, Docker-ready release.
+
+- Scans a generic library root: `<Creator>/<Category>/.../<Track>.mp3`, `<Creator>/<Track>.mp3`, or tracks placed directly in the root.
+- Creator, category, tags, favourites, and playlists are the browse filters.
+- `+ Add Creator` stays hidden unless `GHOSTBOX_ADD_CREATOR_CMD` is set.
+- Includes the player features from 0.4.2: waveform scrubber, A–B loops, samples, offline playback, tags, EQ and boost, crossfade, listening history, stats, backup/restore, and lock-screen controls.
+
+## Performance and mobile QoL
+
+- `/api/waveform` streams ffmpeg output at 4 kHz and accumulates peak bins without buffering the whole decoded track. Concurrent jobs are capped at 2, and identical in-flight requests share one build. The pure-Rust fallback remains if ffmpeg is missing.
+- An idle background pre-warmer builds missing waveforms one track at a time, pausing about 200 ms between tracks, and skips itself if ffmpeg is unavailable. Waveforms stay cached in SQLite by track id and mtime.
+- `/api/waveform` returns `ETag` `W/"wf-{id}-{mtime}-{bins}"`, `304 Not Modified` on a matching `If-None-Match`, and `Cache-Control: private, max-age=604800, stale-while-revalidate=86400`.
+- Progress saves do not bump the index revision, so timestamp updates do not rebuild or recompress `/api/index.json`.
+- Playback position is flushed on `pagehide` and when the page becomes hidden, using `fetch` with `keepalive` and a `sendBeacon` fallback.
+- Horizontal swipes on the mini-player skip to the next track (left) or the previous track in the current list (right).
+- `#track=<id>&t=<sec>` opens a track at a timestamp. **Copy Timestamp Link** is in Tools, Now Playing, and Ctrl+K.
+- **Keep Screen Awake** is an opt-in Tools setting, off by default.
+- Service worker shell cache bumped to `ghostbox-shell-v13`. Version stays `0.4.2`.
+
+## 0.4.2 additions (2026-12-28, Pi-agent patches)
+
+- **Play next.** A `Next` chip on every card inserts the track at the front of the queue (after the currently playing one); if nothing is playing it starts playback.
+- **Rescan Library.** The Tools menu button → `POST /api/rescan` wakes the incremental scanner immediately (checker polls the flag every second).
+- **Automatic SQLite backups.** The server takes a WAL-safe snapshot of `ghostbox.db` at 04:15 local (first one at startup if the newest is stale), keeps `GHOSTBOX_BACKUP_KEEP` (default 14) in `GHOSTBOX_BACKUP_DIR` (default `<data>/backups`).
+- `.gitattributes`: the browser client stays out of GitHub's language bar (server is Rust).

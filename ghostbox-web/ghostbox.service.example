@@ -1,0 +1,18 @@
+[Unit]
+Description=GhostBox - self-hosted audio library and PWA player
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/ghostbox
+Environment=GHOSTBOX_LIB_DIR=%h/ghostbox/library
+Environment=GHOSTBOX_DATA_DIR=%h/ghostbox/data
+Environment=GHOSTBOX_WEB_DIR=%h/ghostbox/ghostbox-web
+Environment=GHOSTBOX_BIND=127.0.0.1
+Environment=GHOSTBOX_PORT=8420
+ExecStart=%h/ghostbox/ghostbox
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target
