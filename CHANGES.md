@@ -1,3 +1,10 @@
+# GhostBox 0.4.8
+
+- **AGENTS.md**: a guide written for AI agents: install from a release tarball or Docker, environment
+  table, sample systemd unit, verification commands to run before reporting success, library layout,
+  API cheat sheet, MCP wiring, maintenance tasks and guardrails. Bundled in the release tarballs and
+  linked from the README.
+
 # GhostBox 0.4.7
 
 - **MCP server in Rust**: `src/bin/ghostbox-mcp.rs` builds the `ghostbox-mcp` binary (ureq + serde_json,

@@ -14,6 +14,8 @@ GhostBox is built around creator libraries. A folder tree of `<Creator>/<Categor
 
 `+ Add Creator` takes a link. Paste a YouTube channel, playlist or single video, or a URL from any site the bundled [yt-dlp](https://github.com/yt-dlp/yt-dlp) importer (`tools/add_creator.py`) handles, and each item lands as an MP3 with metadata and cover art under `<Creator>/<Category>/`.
 
+Running this with an AI agent? [AGENTS.md](AGENTS.md) has a step-by-step install, verify and manage guide written for agents.
+
 ## Screenshots
 
 <img src="docs/screenshots/library.png" alt="Library grid" width="860">
