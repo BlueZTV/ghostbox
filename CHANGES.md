@@ -1,3 +1,13 @@
+# GhostBox 0.4.9
+
+- Project scaffolding for public release: CI workflow (rustfmt, clippy `-D warnings`, tests on push
+  and PR), bug/feature issue templates, SECURITY.md (private reporting + operator hardening list)
+  and CONTRIBUTING.md.
+- **Docker image**: `docker-publish.yml` builds a multi-arch (amd64 + arm64) image to
+  `ghcr.io/blueztv/ghostbox` on every release tag; README shows the `docker run` one-liner.
+  Dockerfile base moved to a rolling `rust:1` so newer dependency MSRVs keep building.
+- README gains a CI badge.
+
 # GhostBox 0.4.8
 
 - **AGENTS.md**: a guide written for AI agents: install from a release tarball or Docker, environment
