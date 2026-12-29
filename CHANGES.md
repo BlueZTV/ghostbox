@@ -1,3 +1,12 @@
+# GhostBox 0.4.13
+
+- **Faster seeking**: the waveform / progress scrubber now previews while you drag (bar, thumb and time
+  follow the finger) and commits a single `currentTime` on release instead of firing a range request on
+  every pointer event. Progress repaints pause while scrubbing so the preview never snaps back. The
+  audio element now uses `preload="auto"` so buffered regions seek instantly.
+- **Fix**: crossfade no longer plays the next track while muted (it skips when muted and cancels if you
+  mute mid-fade), so letting a track run to the end with the player muted stays silent.
+
 # GhostBox 0.4.12
 
 - **First-load speedups**: `/api/new` returns only id + title (the strip shows 3 titles; it was sending

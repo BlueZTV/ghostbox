@@ -38,6 +38,7 @@ let lastSaved = 0;
 let lastLocalProgSave = 0;
 let pendingSeekId = null;
 let pendingSeekPos = 0;
+let scrubActive = false;
 
 // Per-card playback progress map: id -> { pos, dur, done }
 let progMap = (() => {
@@ -955,6 +956,7 @@ function saveProgress(pos) {
 let progRaf = 0;
 function updateProgressUI() {
   progRaf = 0;
+  if (scrubActive) return; // the scrubbed bar is being previewed by the pointer handler
   if (!audio.duration || !isFinite(audio.duration)) return;
   const t = audio.currentTime;
   const dur = audio.duration;
@@ -1013,22 +1015,54 @@ audio.addEventListener("pause", () => { setPlayBtn(); saveProgress(); });
 
 // Reusable pointer-drag scrubber binder
 function bindScrubber(wrapEl) {
-  let dragging = false, rect = null;
-  function seekAt(cx) {
-    if (!rect || !rect.width || !audio.duration || !isFinite(audio.duration)) return;
-    const frac = Math.min(Math.max((cx - rect.left) / rect.width, 0), 1);
+  let dragging = false, rect = null, pendingFrac = 0;
+  const isNp = wrapEl.id === "npProgWrap";
+  function preview(frac) {
+    const dur = audio.duration || 0;
+    const t = frac * dur;
+    if (isNp) {
+      $("#npProgFill").style.transform = `scaleX(${frac})`;
+      const w = wrapEl.clientWidth || 0;
+      $("#npProgThumb").style.transform = `translate3d(${(frac * w - 8).toFixed(1)}px, -50%, 0)`;
+      $("#npCur").textContent = fmt(t);
+      $("#npRem").textContent = "-" + fmt(Math.max(0, dur - t));
+    } else {
+      $("#progfill").style.transform = `scaleX(${frac})`;
+      const w = $("#progwrap").clientWidth || 0;
+      $("#progthumb").style.transform = `translate3d(${(frac * w - 6).toFixed(1)}px, -50%, 0)`;
+      $("#tcur").textContent = fmt(t);
+    }
+  }
+  function commit(frac) {
+    if (!audio.duration || !isFinite(audio.duration)) return;
     audio.currentTime = frac * audio.duration;
     updateProgressUI();
   }
+  function fracAt(cx) {
+    if (!rect || !rect.width) return 0;
+    return Math.min(Math.max((cx - rect.left) / rect.width, 0), 1);
+  }
   wrapEl.addEventListener("pointerdown", e => {
+    if (!audio.duration || !isFinite(audio.duration)) return;
     dragging = true;
+    scrubActive = true;
     rect = wrapEl.getBoundingClientRect();
-    seekAt(e.clientX);
+    pendingFrac = fracAt(e.clientX);
+    preview(pendingFrac);
     try { wrapEl.setPointerCapture(e.pointerId); } catch (err) {}
   });
-  wrapEl.addEventListener("pointermove", e => { if (dragging) seekAt(e.clientX); });
-  wrapEl.addEventListener("pointerup", () => { dragging = false; rect = null; });
-  wrapEl.addEventListener("pointercancel", () => { dragging = false; rect = null; });
+  wrapEl.addEventListener("pointermove", e => {
+    if (!dragging) return;
+    pendingFrac = fracAt(e.clientX);
+    preview(pendingFrac);
+  });
+  function end() {
+    if (!dragging) return;
+    dragging = false; scrubActive = false; rect = null;
+    commit(pendingFrac);
+  }
+  wrapEl.addEventListener("pointerup", end);
+  wrapEl.addEventListener("pointercancel", end);
 }
 bindScrubber($("#progwrap"));
 bindScrubber($("#npProgWrap"));
@@ -3110,6 +3144,7 @@ renderCmdList = function(query) {
 // ---- 4. Optional Crossfade (Off / 2s / 4s / 6s)
 const audioB = $("#audioB");
 let xfadeActive = false, xfadeRaf = 0, xfadeTarget = null;
+audio.addEventListener("volumechange", () => { if (xfadeActive && audio.muted) cancelCrossfade(); });
 
 function syncXfadeUi() {
   document.querySelectorAll("#xfadeBtns [data-xf]").forEach(b => {
@@ -3136,7 +3171,7 @@ function cancelCrossfade() {
 }
 
 function maybeTriggerCrossfade() {
-  if (!crossfadeSec || xfadeActive || !cur || audio.paused || abActive() || rep === "one" || chainActive || sleepMode === "eot") return;
+  if (!crossfadeSec || xfadeActive || !cur || audio.paused || audio.muted || abActive() || rep === "one" || chainActive || sleepMode === "eot") return;
   if (!audio.duration || !isFinite(audio.duration) || audio.duration < crossfadeSec + 2) return;
   const rem = audio.duration - audio.currentTime;
   if (rem > crossfadeSec || rem <= 0.15) return;
@@ -3159,7 +3194,7 @@ function maybeTriggerCrossfade() {
     if (!xfadeActive) return;
     const p = Math.min(1, (performance.now() - startMs) / durMs);
     audio.volume = Math.max(0, 1 - p);
-    audioB.volume = Math.min(1, p);
+    audioB.volume = audio.muted ? 0 : Math.min(1, p);
     if (p < 1) {
       xfadeRaf = requestAnimationFrame(step);
     } else {
