@@ -87,18 +87,13 @@ def creator_name(info):
 
 
 def category_for(url, arg_cat):
+    """Category is a generic, library-friendly word (Podcasts, ASMR, Music, ...).
+
+    Pass --category to choose one; otherwise everything lands in "General", the same
+    fallback the scanner uses for tracks sitting directly under a creator folder.
+    """
     if arg_cat:
         return sanitize(arg_cat)
-    m = re.match(r"https?://([^/]+)/?", url)
-    host = (m.group(1) if m else "").lower()
-    if "youtube." in host or host == "youtu.be":
-        return "YouTube"
-    if "soundcloud." in host:
-        return "SoundCloud"
-    if "bandcamp." in host:
-        return "Bandcamp"
-    if "soundgasm." in host:
-        return "Soundgasm"
     return "General"
 
 
@@ -173,7 +168,7 @@ def import_soundgasm(url, lib, folder_suffix, category):
         items = [(href, html_mod.unescape(re.sub(r"<[^>]+>", "", title)).strip()) for href, title in found]
         # newest first on the page; keep the order as-is
 
-    cat = sanitize(category) if category else "Soundgasm"
+    cat = sanitize(category) if category else "General"
     out_dir = lib / (sanitize(user) + folder_suffix) / cat
     out_dir.mkdir(parents=True, exist_ok=True)
     log(f"creator: {user}  ({len(items)} sound{'s' if len(items) != 1 else ''} found)")

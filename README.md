@@ -123,6 +123,8 @@ library/
 
 If a top-level folder ends in `-Library`, that suffix is stripped from the displayed creator name. Otherwise the folder name is used as is.
 
+Categories are not a fixed list: the folder name under each creator is the category, defaulting to `General`. Name them whatever fits your library (for example `Podcasts`, `ASMR`, `Audiobooks`, `Music`, `Ambient`). The import tool writes new items to `General` unless you pass `--category`, and the demo library in the screenshots uses `Ambient`, `Sleep`, `Focus` and `Synth`.
+
 ## Environment variables
 
 | Variable | Default | Meaning |

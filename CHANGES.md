@@ -1,3 +1,11 @@
+# GhostBox 0.4.14
+
+- Categories are generic library words (Podcasts, ASMR, Music, Ambient, ...). The import tool no
+  longer invents a category from the source site: new downloads land in `General` unless you pass
+  `--category`. The scanner's default is unchanged (`General`), and README now explains that the
+  folder name under each creator is the category, with generic examples. The screenshots' demo
+  library uses `Ambient`, `Sleep`, `Focus` and `Synth`.
+
 # GhostBox 0.4.13
 
 - **Faster seeking**: the waveform / progress scrubber now previews while you drag (bar, thumb and time
