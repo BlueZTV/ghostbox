@@ -1,9 +1,9 @@
 use axum::serve::ListenerExt;
 use ghostbox::config::Config;
 use ghostbox::db::Db;
+use ghostbox::media::spawn_backup_worker;
 use ghostbox::media::spawn_bg_workers;
 use ghostbox::routes::build_router;
-use ghostbox::media::spawn_backup_worker;
 use ghostbox::scanner::scan;
 use ghostbox::state::AppState;
 use std::fs;
@@ -36,7 +36,9 @@ async fn main() {
         ("icon-192.png", false),
         ("icon-512.png", false),
     ] {
-        let _ = state.static_cache.get_or_load(&config.web_dir, fname, compress);
+        let _ = state
+            .static_cache
+            .get_or_load(&config.web_dir, fname, compress);
     }
 
     if config.enable_bg_workers {

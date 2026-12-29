@@ -53,10 +53,7 @@ impl Config {
         let web_dir = env::var("GHOSTBOX_WEB_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|_| {
-                let candidates = [
-                    PathBuf::from("ghostbox-web"),
-                    PathBuf::from("."),
-                ];
+                let candidates = [PathBuf::from("ghostbox-web"), PathBuf::from(".")];
                 for c in candidates {
                     if c.join("index.html").exists() {
                         return c;
@@ -73,7 +70,10 @@ impl Config {
 
         let ffprobe_bin = env::var("GHOSTBOX_FFPROBE").unwrap_or_else(|_| "ffprobe".to_string());
 
-        let fetch_cmd = env::var("GHOSTBOX_FETCH_CMD").unwrap_or_default().trim().to_string();
+        let fetch_cmd = env::var("GHOSTBOX_FETCH_CMD")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let add_creator_cmd = {
             let from_env = env::var("GHOSTBOX_ADD_CREATOR_CMD")
                 .unwrap_or_default()

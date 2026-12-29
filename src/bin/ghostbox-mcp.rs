@@ -41,10 +41,14 @@ fn http_get(path: &str) -> Result<Value, String> {
     if !t.is_empty() {
         req = req.set("Authorization", &format!("Bearer {}", t));
     }
-    req = req.set("Accept", "application/json").set("User-Agent", "ghostbox-mcp/1.0");
+    req = req
+        .set("Accept", "application/json")
+        .set("User-Agent", "ghostbox-mcp/1.0");
     match req.call() {
         Ok(resp) => {
-            let text = resp.into_string().map_err(|e| format!("read failed: {e}"))?;
+            let text = resp
+                .into_string()
+                .map_err(|e| format!("read failed: {e}"))?;
             serde_json::from_str(&text).map_err(|e| format!("bad json: {e}"))
         }
         Err(e) => Err(format!("request failed: {e}")),
@@ -65,7 +69,9 @@ fn http_post(path: &str, body: &Value) -> Result<Value, String> {
     let payload = body.to_string();
     match req.send_string(&payload) {
         Ok(resp) => {
-            let text = resp.into_string().map_err(|e| format!("read failed: {e}"))?;
+            let text = resp
+                .into_string()
+                .map_err(|e| format!("read failed: {e}"))?;
             serde_json::from_str(&text).map_err(|e| format!("bad json: {e}"))
         }
         Err(e) => Err(format!("request failed: {e}")),
@@ -87,15 +93,14 @@ fn fmt_dur(secs: f64) -> String {
 }
 
 fn s(v: &Value, key: &str) -> String {
-    v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string()
 }
 
 fn track_line(x: &Value, plays: &Value) -> String {
-    let mut bits = vec![
-        s(x, "title"),
-        "by".into(),
-        s(x, "creator"),
-    ];
+    let mut bits = vec![s(x, "title"), "by".into(), s(x, "creator")];
     let cat = s(x, "cat");
     if !cat.is_empty() && cat != "General" {
         bits.push(format!("({cat})"));
@@ -116,7 +121,11 @@ fn track_line(x: &Value, plays: &Value) -> String {
 
 fn tool_overview(_a: &Value) -> Result<String, String> {
     let d = http_get("/api/index.json")?;
-    let items = d.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let items = d
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     let state = d.get("state").cloned().unwrap_or(Value::Null);
     let mut creators: std::collections::BTreeMap<String, usize> = Default::default();
     let mut cats: std::collections::BTreeMap<String, usize> = Default::default();
@@ -129,13 +138,21 @@ fn tool_overview(_a: &Value) -> Result<String, String> {
     let plays = state.get("plays").cloned().unwrap_or(json!({}));
     let mut pv: Vec<(String, i64)> = plays
         .as_object()
-        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_i64().unwrap_or(0))).collect())
+        .map(|m| {
+            m.iter()
+                .map(|(k, v)| (k.clone(), v.as_i64().unwrap_or(0)))
+                .collect()
+        })
         .unwrap_or_default();
     pv.sort_by_key(|(_, n)| -n);
     let top_plays = if pv.is_empty() {
         "none".to_string()
     } else {
-        pv.iter().take(5).map(|(id, n)| format!("{id} x{n}")).collect::<Vec<_>>().join(", ")
+        pv.iter()
+            .take(5)
+            .map(|(id, n)| format!("{id} x{n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
     let pl = state
         .get("playlists")
@@ -148,7 +165,11 @@ fn tool_overview(_a: &Value) -> Result<String, String> {
         })
         .filter(|x| !x.is_empty())
         .unwrap_or_else(|| "none".into());
-    let favs = state.get("favs").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+    let favs = state
+        .get("favs")
+        .and_then(|v| v.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
     let mut cs: Vec<(&String, &usize)> = creators.iter().collect();
     cs.sort_by_key(|(_, v)| std::cmp::Reverse(**v));
     let mut ks: Vec<(&String, &usize)> = cats.iter().collect();
@@ -168,7 +189,11 @@ fn tool_overview(_a: &Value) -> Result<String, String> {
 
 fn tool_list_creators(_a: &Value) -> Result<String, String> {
     let d = http_get("/api/index.json")?;
-    let items = d.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let items = d
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     let mut c: std::collections::BTreeMap<String, (usize, f64)> = Default::default();
     for x in &items {
         let e = c.entry(s(x, "creator")).or_insert((0, 0.0));
@@ -187,7 +212,11 @@ fn tool_list_creators(_a: &Value) -> Result<String, String> {
 }
 
 fn tool_search(a: &Value) -> Result<String, String> {
-    let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(25).min(200);
+    let limit = a
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(25)
+        .min(200);
     let mut params = vec![format!("limit={limit}")];
     if let Some(q) = a.get("query").and_then(|v| v.as_str()) {
         if !q.is_empty() {
@@ -214,7 +243,11 @@ fn tool_search(a: &Value) -> Result<String, String> {
     if items.is_empty() {
         return Ok("No matches.".into());
     }
-    let plays = d.get("state").and_then(|st| st.get("plays")).cloned().unwrap_or(json!({}));
+    let plays = d
+        .get("state")
+        .and_then(|st| st.get("plays"))
+        .cloned()
+        .unwrap_or(json!({}));
     let mut out = vec![format!("{} result(s):", items.len())];
     for x in &items {
         out.push(track_line(x, &plays));
@@ -223,9 +256,17 @@ fn tool_search(a: &Value) -> Result<String, String> {
 }
 
 fn tool_add_creator(a: &Value) -> Result<String, String> {
-    let url = a.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let url = a
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if url.is_empty() {
-        return Ok("ERROR: url is required (a creator profile or playlist link the importer supports)".into());
+        return Ok(
+            "ERROR: url is required (a creator profile or playlist link the importer supports)"
+                .into(),
+        );
     }
     let wait = a.get("wait").and_then(|v| v.as_bool()).unwrap_or(true);
     http_post("/api/addcreator", &json!({"url": url}))?;
@@ -243,7 +284,9 @@ fn tool_add_creator(a: &Value) -> Result<String, String> {
         let adv = d.get("add").cloned().unwrap_or_else(|| d.clone());
         let status = s(&adv, "status");
         let log = s(&adv, "log");
-        if (status == "done" || status == "error") && (log != last || adv.get("finished").map(|v| !v.is_null()).unwrap_or(false)) {
+        if (status == "done" || status == "error")
+            && (log != last || adv.get("finished").map(|v| !v.is_null()).unwrap_or(false))
+        {
             let lines: Vec<&str> = log.lines().collect();
             let tail = lines[lines.len().saturating_sub(12)..].join("\n");
             return Ok(format!("Import {status}.\n{tail}"));
@@ -262,31 +305,59 @@ fn tool_add_creator_status(_a: &Value) -> Result<String, String> {
     let d = http_get("/api/addcreator/status")?;
     let adv = d.get("add").cloned().unwrap_or(d);
     let log = s(&adv, "log");
-    let tail: String = log.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+    let tail: String = log
+        .chars()
+        .rev()
+        .take(2000)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     Ok(format!(
         "status: {}\nurl: {}\nlog:\n{}",
         s(&adv, "status"),
         s(&adv, "detail"),
-        if tail.trim().is_empty() { "(no log)".into() } else { tail }
+        if tail.trim().is_empty() {
+            "(no log)".into()
+        } else {
+            tail
+        }
     ))
 }
 
 fn tool_rescan(_a: &Value) -> Result<String, String> {
     let d = http_post("/api/rescan", &json!({}))?;
-    Ok(format!("Rescan requested: {} (scanner picks it up within a second)", d.get("ok").and_then(|v| v.as_bool()).unwrap_or(false)))
+    Ok(format!(
+        "Rescan requested: {} (scanner picks it up within a second)",
+        d.get("ok").and_then(|v| v.as_bool()).unwrap_or(false)
+    ))
 }
 
 fn tool_list_playlists(_a: &Value) -> Result<String, String> {
     let d = http_get("/api/index.json")?;
     let state = d.get("state").cloned().unwrap_or(Value::Null);
-    let pls = state.get("playlists").and_then(|v| v.as_object()).cloned().unwrap_or_default();
-    let spl = state.get("smartplaylists").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let pls = state
+        .get("playlists")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let spl = state
+        .get("smartplaylists")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     if pls.is_empty() && spl.is_empty() {
         return Ok("No playlists.".into());
     }
     let mut out: Vec<String> = pls
         .iter()
-        .map(|(k, v)| format!("{}: {} tracks", k, v.as_array().map(|a| a.len()).unwrap_or(0)))
+        .map(|(k, v)| {
+            format!(
+                "{}: {} tracks",
+                k,
+                v.as_array().map(|a| a.len()).unwrap_or(0)
+            )
+        })
         .collect();
     out.extend(spl.iter().map(|x| format!("smart: {}", s(x, "name"))));
     Ok(out.join("\n"))
@@ -294,48 +365,97 @@ fn tool_list_playlists(_a: &Value) -> Result<String, String> {
 
 fn tool_playlist(a: &Value) -> Result<String, String> {
     let action = a.get("action").and_then(|v| v.as_str()).unwrap_or("add");
-    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let tid = a.get("track_id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let name = a
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let tid = a
+        .get("track_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if name.is_empty() {
         return Ok("ERROR: name is required".into());
     }
-    let d = http_post("/api/playlist", &json!({"action": action, "name": name, "id": tid}))?;
+    let d = http_post(
+        "/api/playlist",
+        &json!({"action": action, "name": name, "id": tid}),
+    )?;
     let out: Vec<String> = d
         .get("playlists")
         .and_then(|v| v.as_object())
         .map(|m| {
             m.iter()
-                .map(|(k, v)| format!("{}: {} tracks", k, v.as_array().map(|a| a.len()).unwrap_or(0)))
+                .map(|(k, v)| {
+                    format!(
+                        "{}: {} tracks",
+                        k,
+                        v.as_array().map(|a| a.len()).unwrap_or(0)
+                    )
+                })
                 .collect()
         })
         .unwrap_or_default();
-    Ok(format!("Playlist '{name}' {action} ok.\n{}", out.join("\n")))
+    Ok(format!(
+        "Playlist '{name}' {action} ok.\n{}",
+        out.join("\n")
+    ))
 }
 
 fn tool_tag_track(a: &Value) -> Result<String, String> {
     let action = a.get("action").and_then(|v| v.as_str()).unwrap_or("add");
-    let tid = a.get("track_id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let tag = a.get("tag").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+    let tid = a
+        .get("track_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let tag = a
+        .get("tag")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
     if tid.is_empty() || tag.is_empty() {
         return Ok("ERROR: track_id and tag are required".into());
     }
-    http_post("/api/tags", &json!({"action": action, "id": tid, "tag": tag}))?;
+    http_post(
+        "/api/tags",
+        &json!({"action": action, "id": tid, "tag": tag}),
+    )?;
     Ok(format!("Tag '{tag}' {action} on {tid}: ok"))
 }
 
 fn tool_fav(a: &Value) -> Result<String, String> {
-    let tid = a.get("track_id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let tid = a
+        .get("track_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let on = match a.get("on") {
-        Some(Value::String(v)) => !(v == "0" || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off")),
+        Some(Value::String(v)) => {
+            !(v == "0" || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off"))
+        }
         Some(Value::Bool(b)) => *b,
         Some(Value::Number(n)) => n.as_i64().unwrap_or(1) != 0,
         _ => true,
     };
-    let d = http_get(&format!("/api/fav?id={}&on={}", qs(&tid), if on { 1 } else { 0 }))?;
+    let d = http_get(&format!(
+        "/api/fav?id={}&on={}",
+        qs(&tid),
+        if on { 1 } else { 0 }
+    ))?;
     Ok(format!(
         "Favourite {tid}: {} ({} total)",
         d.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
-        d.get("favs").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0)
+        d.get("favs")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0)
     ))
 }
 
@@ -412,7 +532,9 @@ fn handle(msg: &Value) -> Option<Value> {
         m if m.starts_with("notifications/") => None,
         _ => {
             if id.is_some() {
-                Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("Unknown method: {method}")}}))
+                Some(
+                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("Unknown method: {method}")}}),
+                )
             } else {
                 None
             }

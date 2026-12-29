@@ -81,7 +81,14 @@ async fn http_get(addr: SocketAddr, path: &str) -> Resp {
 
 async fn http_post_json(addr: SocketAddr, path: &str, val: Value) -> Resp {
     let bytes = Bytes::from(serde_json::to_vec(&val).unwrap());
-    http_req(addr, Method::POST, path, &[], Some((bytes, "application/json"))).await
+    http_req(
+        addr,
+        Method::POST,
+        path,
+        &[],
+        Some((bytes, "application/json")),
+    )
+    .await
 }
 
 fn make_valid_mp3_bytes(frames: usize) -> Vec<u8> {
@@ -129,16 +136,42 @@ fn build_fixture_env() -> (TempDir, Config, String, String, String) {
     let thumbs_dir = data_dir.join("thumbs");
     let web_dir = tmp.path().join("web");
     fs::create_dir_all(&web_dir).unwrap();
-    fs::write(web_dir.join("index.html"), "<!doctype html><title>GhostBox</title>").unwrap();
+    fs::write(
+        web_dir.join("index.html"),
+        "<!doctype html><title>GhostBox</title>",
+    )
+    .unwrap();
     // Large enough (>128B) to trigger pre-compression
-    fs::write(web_dir.join("app.js"), "console.log('ghostbox-v2');
-".repeat(40)).unwrap();
-    fs::write(web_dir.join("app.css"), "body{background:#000;color:#fff}
-".repeat(20)).unwrap();
-    fs::write(web_dir.join("manifest.webmanifest"), r#"{"name":"GhostBox"}"#).unwrap();
+    fs::write(
+        web_dir.join("app.js"),
+        "console.log('ghostbox-v2');
+"
+        .repeat(40),
+    )
+    .unwrap();
+    fs::write(
+        web_dir.join("app.css"),
+        "body{background:#000;color:#fff}
+"
+        .repeat(20),
+    )
+    .unwrap();
+    fs::write(
+        web_dir.join("manifest.webmanifest"),
+        r#"{"name":"GhostBox"}"#,
+    )
+    .unwrap();
     fs::write(web_dir.join("sw.js"), "// service worker").unwrap();
-    fs::write(web_dir.join("icon-192.png"), &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
-    fs::write(web_dir.join("icon-512.png"), &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
+    fs::write(
+        web_dir.join("icon-192.png"),
+        [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A],
+    )
+    .unwrap();
+    fs::write(
+        web_dir.join("icon-512.png"),
+        [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A],
+    )
+    .unwrap();
 
     let p1 = lib_dir.join("Synthwave-Library/Albums/Late Night/Cozy &amp; Warm.mp3");
     write_mp3(&p1, 50, true);
@@ -219,7 +252,7 @@ fn test_core_scan_classify_media_and_legacy_migration() {
     assert_eq!(favs, vec![id1.clone()]);
 
     let dur1 = probe_duration(Path::new(&i1.p), &cfg.ffprobe_bin);
-    assert!(dur1 >= 1.0 && dur1 <= 2.0, "unexpected duration {dur1}");
+    assert!((1.0..=2.0).contains(&dur1), "unexpected duration {dur1}");
 
     let (art1, ha1) = extract_art(&i1.id, Path::new(&i1.p), None, &cfg.thumbs_dir, &db);
     assert_eq!(ha1, 1);
@@ -229,7 +262,11 @@ fn test_core_scan_classify_media_and_legacy_migration() {
     assert_eq!(ha2, 0);
     assert!(art2.is_none());
     assert_eq!(
-        cfg.thumbs_dir.join(format!("{}.jpg", i2.id)).metadata().unwrap().len(),
+        cfg.thumbs_dir
+            .join(format!("{}.jpg", i2.id))
+            .metadata()
+            .unwrap()
+            .len(),
         0
     );
 
@@ -474,22 +511,50 @@ async fn test_http_routes_optimisations_and_security() {
     assert!(hz["art_cache_bytes"].as_u64().unwrap() > 500);
 
     // 7. Favs, Plays, History, Playlists, SmartPlaylists, Progress, Search, Roulette, New
-    assert_eq!(http_get(addr, &format!("/api/fav?id={id1}&on=1")).await.json()["favs"], json!([id1]));
+    assert_eq!(
+        http_get(addr, &format!("/api/fav?id={id1}&on=1"))
+            .await
+            .json()["favs"],
+        json!([id1])
+    );
     // Mutation must invalidate index ETag
     assert_eq!(
-        http_req(addr, Method::GET, "/api/index.json", &[("if-none-match", &etag)], None)
-            .await
-            .status,
+        http_req(
+            addr,
+            Method::GET,
+            "/api/index.json",
+            &[("if-none-match", &etag)],
+            None
+        )
+        .await
+        .status,
         200
     );
-    assert_eq!(http_get(addr, &format!("/api/fav?id={id1}&on=0")).await.json()["favs"], json!([]));
-    assert_eq!(http_get(addr, &format!("/api/play?id={id1}")).await.json()["plays"], 1);
-    assert_eq!(http_get(addr, &format!("/api/history?id={id1}")).await.json()["ok"], true);
+    assert_eq!(
+        http_get(addr, &format!("/api/fav?id={id1}&on=0"))
+            .await
+            .json()["favs"],
+        json!([])
+    );
+    assert_eq!(
+        http_get(addr, &format!("/api/play?id={id1}")).await.json()["plays"],
+        1
+    );
+    assert_eq!(
+        http_get(addr, &format!("/api/history?id={id1}"))
+            .await
+            .json()["ok"],
+        true
+    );
 
     assert_eq!(
-        http_post_json(addr, "/api/playlist", json!({"action":"add","name":"Night","id":id1}))
-            .await
-            .json()["playlists"]["Night"],
+        http_post_json(
+            addr,
+            "/api/playlist",
+            json!({"action":"add","name":"Night","id":id1})
+        )
+        .await
+        .json()["playlists"]["Night"],
         json!([id1])
     );
     assert_eq!(
@@ -500,58 +565,138 @@ async fn test_http_routes_optimisations_and_security() {
         )
         .await
         .json()["smartplaylists"]
-        .as_array()
-        .unwrap()
-        .len(),
+            .as_array()
+            .unwrap()
+            .len(),
         1
     );
 
-    http_post_json(addr, "/api/progress", json!({"client":"p1","id":id1,"pos":42.5})).await;
-    assert_eq!(http_get(addr, "/api/progress?client=p1").await.json()["progress"]["pos"], 42.5);
-    assert_eq!(http_get(addr, "/api/search?q=chapter").await.json()["total"], 1);
-    assert_eq!(http_get(addr, "/api/roulette?cat=Focus").await.json()["item"]["id"], id3);
-    assert_eq!(http_get(addr, "/api/new?since=0").await.json()["items"].as_array().unwrap().len(), 3);
+    http_post_json(
+        addr,
+        "/api/progress",
+        json!({"client":"p1","id":id1,"pos":42.5}),
+    )
+    .await;
+    assert_eq!(
+        http_get(addr, "/api/progress?client=p1").await.json()["progress"]["pos"],
+        42.5
+    );
+    assert_eq!(
+        http_get(addr, "/api/search?q=chapter").await.json()["total"],
+        1
+    );
+    assert_eq!(
+        http_get(addr, "/api/roulette?cat=Focus").await.json()["item"]["id"],
+        id3
+    );
+    assert_eq!(
+        http_get(addr, "/api/new?since=0").await.json()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
     assert_eq!(http_get(addr, "/api/durations").await.json()["filled"], -1);
 
     // 7b. Bookmarks & Saved A-B Loops API + /api/index.json state
-    let bm_add = http_post_json(addr, "/api/bookmarks", json!({"action":"add","id":id1,"pos":12.34,"label":"Favorite"})).await.json();
+    let bm_add = http_post_json(
+        addr,
+        "/api/bookmarks",
+        json!({"action":"add","id":id1,"pos":12.34,"label":"Favorite"}),
+    )
+    .await
+    .json();
     let bm_list = bm_add["bookmarks"][&id1].as_array().unwrap();
     assert_eq!(bm_list.len(), 1);
     assert_eq!(bm_list[0]["pos"], 12.3);
     let bid = bm_list[0]["bid"].as_str().unwrap().to_string();
-    assert_eq!(http_get(addr, "/api/bookmarks").await.json()["bookmarks"][&id1].as_array().unwrap().len(), 1);
+    assert_eq!(
+        http_get(addr, "/api/bookmarks").await.json()["bookmarks"][&id1]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
-    let lp_add = http_post_json(addr, "/api/loops", json!({"action":"add","id":id1,"a":5.0,"b":15.5,"label":"Hook"})).await.json();
+    let lp_add = http_post_json(
+        addr,
+        "/api/loops",
+        json!({"action":"add","id":id1,"a":5.0,"b":15.5,"label":"Hook"}),
+    )
+    .await
+    .json();
     let lp_list = lp_add["loops"][&id1].as_array().unwrap();
     assert_eq!(lp_list.len(), 1);
     let lid = lp_list[0]["lid"].as_str().unwrap().to_string();
-    assert_eq!(http_get(addr, "/api/loops").await.json()["loops"][&id1].as_array().unwrap().len(), 1);
+    assert_eq!(
+        http_get(addr, "/api/loops").await.json()["loops"][&id1]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     let idx_v4 = http_get(addr, "/api/index.json").await.json();
-    assert_eq!(idx_v4["state"]["bookmarks"][&id1].as_array().unwrap().len(), 1);
+    assert_eq!(
+        idx_v4["state"]["bookmarks"][&id1].as_array().unwrap().len(),
+        1
+    );
     assert_eq!(idx_v4["state"]["loops"][&id1].as_array().unwrap().len(), 1);
 
-    let bm_del = http_post_json(addr, "/api/bookmarks", json!({"action":"delete","id":id1,"bid":bid})).await.json();
+    let bm_del = http_post_json(
+        addr,
+        "/api/bookmarks",
+        json!({"action":"delete","id":id1,"bid":bid}),
+    )
+    .await
+    .json();
     assert!(bm_del["bookmarks"].get(&id1).is_none());
-    let lp_del = http_post_json(addr, "/api/loops", json!({"action":"delete","id":id1,"lid":lid})).await.json();
+    let lp_del = http_post_json(
+        addr,
+        "/api/loops",
+        json!({"action":"delete","id":id1,"lid":lid}),
+    )
+    .await
+    .json();
     assert!(lp_del["loops"].get(&id1).is_none());
 
     // 7c. Global Samples API + MP3 Clip Export
-    let sm_add = http_post_json(addr, "/api/samples", json!({"action":"add","id":id1,"a":0.1,"b":1.0,"label":"Intro Hook","loop_mode":true})).await.json();
+    let sm_add = http_post_json(
+        addr,
+        "/api/samples",
+        json!({"action":"add","id":id1,"a":0.1,"b":1.0,"label":"Intro Hook","loop_mode":true}),
+    )
+    .await
+    .json();
     let sm_list = sm_add["samples"].as_array().unwrap();
     assert_eq!(sm_list.len(), 1);
     let sid = sm_list[0]["sid"].as_str().unwrap().to_string();
-    assert_eq!(http_get(addr, "/api/samples").await.json()["samples"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        http_get(addr, "/api/samples").await.json()["samples"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let idx_sm = http_get(addr, "/api/index.json").await.json();
     assert_eq!(idx_sm["state"]["samples"].as_array().unwrap().len(), 1);
 
-    let exp = http_get(addr, &format!("/api/sample-export?id={id1}&a=0.1&b=1.0&name=Intro")).await;
+    let exp = http_get(
+        addr,
+        &format!("/api/sample-export?id={id1}&a=0.1&b=1.0&name=Intro"),
+    )
+    .await;
     assert_eq!(exp.status, 200);
     assert!(exp.header("content-type").unwrap().contains("audio/mpeg"));
-    assert!(exp.header("content-disposition").unwrap().contains("attachment"));
+    assert!(exp
+        .header("content-disposition")
+        .unwrap()
+        .contains("attachment"));
     assert!(!exp.body.is_empty());
 
-    let sm_del = http_post_json(addr, "/api/samples", json!({"action":"delete","sid":sid})).await.json();
+    let sm_del = http_post_json(addr, "/api/samples", json!({"action":"delete","sid":sid}))
+        .await
+        .json();
     assert_eq!(sm_del["samples"].as_array().unwrap().len(), 0);
 
     // 7d. Waveform scrubber endpoint (100 bins + cached) & Custom Tags API
@@ -576,27 +721,60 @@ async fn test_http_routes_optimisations_and_security() {
         &format!("/api/waveform?id={id1}&bins=100"),
         &[("if-none-match", etag.as_str())],
         None,
-    ).await;
+    )
+    .await;
     assert_eq!(wf304.status, 304);
     assert!(wf304.body.is_empty());
 
-    let rev_before = http_get(addr, "/healthz").await.json()["rev"].as_u64().unwrap();
-    http_post_json(addr, "/api/progress", json!({"client":"p-rev","id":id1,"pos":12.0})).await;
-    http_post_json(addr, "/api/progress", json!({"client":"p-rev","id":id1,"pos":18.5})).await;
-    let rev_after = http_get(addr, "/healthz").await.json()["rev"].as_u64().unwrap();
-    assert_eq!(rev_before, rev_after, "progress timestamp saves must not rebuild the index");
+    let rev_before = http_get(addr, "/healthz").await.json()["rev"]
+        .as_u64()
+        .unwrap();
+    http_post_json(
+        addr,
+        "/api/progress",
+        json!({"client":"p-rev","id":id1,"pos":12.0}),
+    )
+    .await;
+    http_post_json(
+        addr,
+        "/api/progress",
+        json!({"client":"p-rev","id":id1,"pos":18.5}),
+    )
+    .await;
+    let rev_after = http_get(addr, "/healthz").await.json()["rev"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(
+        rev_before, rev_after,
+        "progress timestamp saves must not rebuild the index"
+    );
 
-    let t_add = http_post_json(addr, "/api/tags", json!({"action":"add","id":id1,"tag":"  Chill  "})).await.json();
+    let t_add = http_post_json(
+        addr,
+        "/api/tags",
+        json!({"action":"add","id":id1,"tag":"  Chill  "}),
+    )
+    .await
+    .json();
     assert_eq!(t_add["tags"][&id1], json!(["chill"]));
-    let t_set = http_post_json(addr, "/api/tags", json!({"action":"set","id":id1,"tags":["Sleep","ASMR","sleep"]})).await.json();
+    let t_set = http_post_json(
+        addr,
+        "/api/tags",
+        json!({"action":"set","id":id1,"tags":["Sleep","ASMR","sleep"]}),
+    )
+    .await
+    .json();
     assert_eq!(t_set["tags"][&id1], json!(["asmr", "sleep"]));
     let idx_tg = http_get(addr, "/api/index.json").await.json();
     assert_eq!(idx_tg["state"]["tags"][&id1], json!(["asmr", "sleep"]));
-    let t_rm = http_post_json(addr, "/api/tags", json!({"action":"remove","id":id1,"tag":"asmr"})).await.json();
+    let t_rm = http_post_json(
+        addr,
+        "/api/tags",
+        json!({"action":"remove","id":id1,"tag":"asmr"}),
+    )
+    .await
+    .json();
     assert_eq!(t_rm["tags"][&id1], json!(["sleep"]));
-
-
-
 
     // 8. Hardening: path traversal & body size limit (>256 KB)
     for bad in [
@@ -608,7 +786,10 @@ async fn test_http_routes_optimisations_and_security() {
         assert_eq!(http_get(addr, bad).await.status, 404, "bad path {bad}");
     }
 
-    let huge = Bytes::from(format!(r#"{{"action":"create","name":"{}"}}"#, "x".repeat(300 * 1024)));
+    let huge = Bytes::from(format!(
+        r#"{{"action":"create","name":"{}"}}"#,
+        "x".repeat(300 * 1024)
+    ));
     let r_huge = http_req(
         addr,
         Method::POST,
@@ -621,7 +802,6 @@ async fn test_http_routes_optimisations_and_security() {
 
     srv.abort();
 }
-
 
 #[tokio::test]
 async fn test_listening_history_and_play_counts() {
@@ -687,7 +867,12 @@ async fn test_listening_history_and_play_counts() {
     assert_eq!(state["history"][0]["id"], id2);
     assert!(state["recent"].is_array());
 
-    let del = http_post_json(addr, "/api/history", json!({"action": "delete", "hid": hid2})).await;
+    let del = http_post_json(
+        addr,
+        "/api/history",
+        json!({"action": "delete", "hid": hid2}),
+    )
+    .await;
     assert_eq!(del.status, 200);
     let hd = del.json();
     assert_eq!(hd["history"].as_array().unwrap().len(), 1);
@@ -712,7 +897,6 @@ async fn test_listening_history_and_play_counts() {
 
     srv.abort();
 }
-
 
 #[tokio::test]
 async fn test_backup_export_and_restore() {
@@ -754,7 +938,11 @@ async fn test_backup_export_and_restore() {
     let backup = exported.json();
     assert_eq!(backup["version"], "0.4.2");
     assert!(backup["exported_at"].as_i64().unwrap() > 0);
-    assert!(backup["state"]["favs"].as_array().unwrap().iter().any(|v| v == &json!(id1)));
+    assert!(backup["state"]["favs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == &json!(id1)));
     assert_eq!(backup["state"]["plays"][&id1], 1);
     assert_eq!(backup["state"]["history"][0]["id"], id2);
 
@@ -774,10 +962,18 @@ async fn test_backup_export_and_restore() {
 
     let idx = http_get(addr, "/api/index.json").await.json();
     let st = &idx["state"];
-    assert!(st["favs"].as_array().unwrap().iter().any(|v| v == &json!(id1)));
+    assert!(st["favs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == &json!(id1)));
     assert_eq!(st["plays"][&id1], 1);
     assert_eq!(st["history"][0]["id"], id2);
-    assert!(st["tags"][&id1].as_array().unwrap().iter().any(|v| v == "backup"));
+    assert!(st["tags"][&id1]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "backup"));
 
     let bad = http_post_json(addr, "/api/backup", json!({"nope": true})).await;
     assert_eq!(bad.status, 400);

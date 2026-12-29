@@ -204,11 +204,10 @@ pub fn spawn_bg_workers(state: AppState) {
             let sem = Arc::new(Semaphore::new(concurrency));
             loop {
                 let st_fetch = st.clone();
-                let rows = tokio::task::spawn_blocking(move || {
-                    st_fetch.db.fetch_unprobed_art_rows(250)
-                })
-                .await
-                .unwrap_or_default();
+                let rows =
+                    tokio::task::spawn_blocking(move || st_fetch.db.fetch_unprobed_art_rows(250))
+                        .await
+                        .unwrap_or_default();
 
                 if !rows.is_empty() {
                     let mut handles = Vec::with_capacity(rows.len());
@@ -242,8 +241,8 @@ pub fn spawn_bg_workers(state: AppState) {
 /// Stream-decode audio to mono 4 kHz PCM and accumulate per-bin peaks without
 /// buffering the full decoded stream.
 pub async fn compute_waveform_streaming(path: &Path, bins: usize, dur: f64) -> Option<Vec<f32>> {
-    use tokio::io::AsyncReadExt;
     use std::process::Stdio;
+    use tokio::io::AsyncReadExt;
 
     let bins = bins.max(1);
     let mut child = tokio::process::Command::new("ffmpeg")
@@ -261,7 +260,11 @@ pub async fn compute_waveform_streaming(path: &Path, bins: usize, dur: f64) -> O
     let mut sum_sq = vec![0.0f64; bins];
     let mut peak = vec![0.0f32; bins];
     let mut count = vec![0u32; bins];
-    let expected = if dur > 0.5 { (dur * 4000.0).round() as usize } else { 0 };
+    let expected = if dur > 0.5 {
+        (dur * 4000.0).round() as usize
+    } else {
+        0
+    };
 
     // Fallback envelope when duration is unknown: fixed windows, resampled later.
     let mut windows: Vec<(f64, f32, u32)> = Vec::new();
@@ -284,7 +287,20 @@ pub async fn compute_waveform_streaming(path: &Path, bins: usize, dur: f64) -> O
         if let Some(lo) = carry.take() {
             if n > 0 {
                 let sample = i16::from_le_bytes([lo, buf[0]]) as f32 / 32768.0;
-                absorb_sample(sample, sample_i, expected, bins, &mut sum_sq, &mut peak, &mut count, &mut windows, window_samples, &mut win_sq, &mut win_peak, &mut win_n);
+                absorb_sample(
+                    sample,
+                    sample_i,
+                    expected,
+                    bins,
+                    &mut sum_sq,
+                    &mut peak,
+                    &mut count,
+                    &mut windows,
+                    window_samples,
+                    &mut win_sq,
+                    &mut win_peak,
+                    &mut win_n,
+                );
                 sample_i += 1;
                 any = true;
                 i = 1;
@@ -294,7 +310,20 @@ pub async fn compute_waveform_streaming(path: &Path, bins: usize, dur: f64) -> O
         }
         while i + 1 < n {
             let sample = i16::from_le_bytes([buf[i], buf[i + 1]]) as f32 / 32768.0;
-            absorb_sample(sample, sample_i, expected, bins, &mut sum_sq, &mut peak, &mut count, &mut windows, window_samples, &mut win_sq, &mut win_peak, &mut win_n);
+            absorb_sample(
+                sample,
+                sample_i,
+                expected,
+                bins,
+                &mut sum_sq,
+                &mut peak,
+                &mut count,
+                &mut windows,
+                window_samples,
+                &mut win_sq,
+                &mut win_peak,
+                &mut win_n,
+            );
             sample_i += 1;
             any = true;
             i += 2;
@@ -313,25 +342,34 @@ pub async fn compute_waveform_streaming(path: &Path, bins: usize, dur: f64) -> O
 
     let mut raw = vec![0.0f32; bins];
     if expected > 0 {
-        for b in 0..bins {
-            let n = count[b].max(1) as f64;
-            let rms = (sum_sq[b] / n).sqrt() as f32;
-            raw[b] = rms * 0.65 + peak[b] * 0.35;
+        for (((c, sq), pk), slot) in count
+            .iter()
+            .zip(sum_sq.iter())
+            .zip(peak.iter())
+            .zip(raw.iter_mut())
+        {
+            let n = (*c).max(1) as f64;
+            let rms = (*sq / n).sqrt() as f32;
+            *slot = rms * 0.65 + *pk * 0.35;
         }
     } else if !windows.is_empty() {
-        for b in 0..bins {
+        for (b, slot) in raw.iter_mut().enumerate() {
             let s0 = (b * windows.len()) / bins;
-            let s1 = (((b + 1) * windows.len()) / bins).max(s0 + 1).min(windows.len());
+            let s1 = (((b + 1) * windows.len()) / bins)
+                .max(s0 + 1)
+                .min(windows.len());
             let mut sq = 0.0;
             let mut pk = 0.0f32;
             let mut nn = 0u32;
             for w in &windows[s0..s1] {
                 sq += w.0;
-                if w.1 > pk { pk = w.1; }
+                if w.1 > pk {
+                    pk = w.1;
+                }
                 nn += w.2;
             }
             let rms = (sq / nn.max(1) as f64).sqrt() as f32;
-            raw[b] = rms * 0.65 + pk * 0.35;
+            *slot = rms * 0.65 + pk * 0.35;
         }
     } else {
         return None;
@@ -344,6 +382,7 @@ pub async fn compute_waveform_streaming(path: &Path, bins: usize, dur: f64) -> O
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn absorb_sample(
     sample: f32,
     sample_i: usize,
@@ -360,7 +399,10 @@ fn absorb_sample(
 ) {
     let a = sample.abs();
     if expected > 0 {
-        let mut b = sample_i.saturating_mul(bins) / expected;
+        let mut b = sample_i
+            .saturating_mul(bins)
+            .checked_div(expected)
+            .unwrap_or(bins.saturating_sub(1));
         if b >= bins {
             b = bins - 1;
         }
@@ -408,7 +450,14 @@ pub fn waveform_store(db: &Db, id: &str, mtime: i64, bins: &[f32]) {
 }
 
 /// Build or reuse a waveform, with semaphore + in-flight dedupe.
-pub async fn waveform_for_track(st: &AppState, id: &str, mtime: i64, path: &Path, dur: f64, bins: usize) -> Vec<f32> {
+pub async fn waveform_for_track(
+    st: &AppState,
+    id: &str,
+    mtime: i64,
+    path: &Path,
+    dur: f64,
+    bins: usize,
+) -> Vec<f32> {
     if bins == 100 {
         if let Some(cached) = waveform_cached(&st.db, id, mtime) {
             return cached;
@@ -433,7 +482,12 @@ pub async fn waveform_for_track(st: &AppState, id: &str, mtime: i64, path: &Path
         let notified = job.notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if job.result.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+        if job
+            .result
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none()
+        {
             notified.await;
         }
         if let Some(bins_v) = job.result.lock().unwrap_or_else(|e| e.into_inner()).clone() {
@@ -484,9 +538,11 @@ fn bucket_mp3_bytes_fallback_media(data: &[u8], bins: usize) -> Vec<f32> {
     }
     let mut raw = vec![0.0f32; bins];
     let mut max_v = 0.001f32;
-    for b in 0..bins {
+    for (b, slot) in raw.iter_mut().enumerate() {
         let s0 = (b * payload.len()) / bins;
-        let s1 = (((b + 1) * payload.len()) / bins).max(s0 + 1).min(payload.len());
+        let s1 = (((b + 1) * payload.len()) / bins)
+            .max(s0 + 1)
+            .min(payload.len());
         let mut acc = 0.0f64;
         let step = ((s1 - s0) / 128).max(1);
         let mut cnt = 0usize;
@@ -497,7 +553,7 @@ fn bucket_mp3_bytes_fallback_media(data: &[u8], bins: usize) -> Vec<f32> {
             i += step;
         }
         let v = (acc / cnt.max(1) as f64) as f32;
-        raw[b] = v;
+        *slot = v;
         if v > max_v {
             max_v = v;
         }
@@ -531,12 +587,14 @@ pub fn spawn_waveform_prewarm(state: AppState) {
                          WHERE w.id IS NULL
                          LIMIT 1",
                         [],
-                        |r| Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, i64>(2)?,
-                            r.get::<_, f64>(3).unwrap_or(0.0),
-                        )),
+                        |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, i64>(2)?,
+                                r.get::<_, f64>(3).unwrap_or(0.0),
+                            ))
+                        },
                     )
                     .ok()
                 })
@@ -560,27 +618,6 @@ pub fn spawn_waveform_prewarm(state: AppState) {
         }
     });
 }
-
-#[cfg(test)]
-mod waveform_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn streaming_waveform_returns_requested_bins() {
-        let dir = tempfile::tempdir().unwrap();
-        let mp3 = dir.path().join("tone.mp3");
-        let status = std::process::Command::new("ffmpeg")
-            .args(["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "libmp3lame"])
-            .arg(&mp3)
-            .status();
-        if status.map(|s| !s.success()).unwrap_or(true) {
-            return;
-        }
-        let bins = compute_waveform_streaming(&mp3, 32, 1.0).await.expect("waveform");
-        assert_eq!(bins.len(), 32);
-        assert!(bins.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
-    }
-}
 /// Nightly SQLite backup (WAL-safe via the rusqlite backup API) + 14-deep retention.
 pub fn backup_db(state: &AppState) -> Result<PathBuf, String> {
     use rusqlite::backup::Backup;
@@ -602,7 +639,12 @@ pub fn backup_db(state: &AppState) -> Result<PathBuf, String> {
     drop(src);
     let kept = prune_backups(dir, state.config.backup_keep);
     let kb = out.metadata().map(|m| m.len() / 1024).unwrap_or(0);
-    println!("ghostbox: db backup → {} ({} KB, kept {})", out.display(), kb, kept);
+    println!(
+        "ghostbox: db backup → {} ({} KB, kept {})",
+        out.display(),
+        kb,
+        kept
+    );
     Ok(out)
 }
 
@@ -639,7 +681,7 @@ fn secs_until_next_run(hour: u32, min: u32) -> u64 {
     let mut next = chrono::Local
         .from_local_datetime(&next)
         .single()
-        .unwrap_or_else(|| now.clone());
+        .unwrap_or(now);
     if next <= now {
         next += chrono::Duration::hours(24);
     }
@@ -681,3 +723,34 @@ pub fn spawn_backup_worker(state: AppState) {
     });
 }
 
+#[cfg(test)]
+mod waveform_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn streaming_waveform_returns_requested_bins() {
+        let dir = tempfile::tempdir().unwrap();
+        let mp3 = dir.path().join("tone.mp3");
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "libmp3lame",
+            ])
+            .arg(&mp3)
+            .status();
+        if status.map(|s| !s.success()).unwrap_or(true) {
+            return;
+        }
+        let bins = compute_waveform_streaming(&mp3, 32, 1.0)
+            .await
+            .expect("waveform");
+        assert_eq!(bins.len(), 32);
+        assert!(bins.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
+    }
+}

@@ -134,10 +134,26 @@ pub fn scan(db: &Db, lib_dir: &Path, legacy_durs: Option<&HashMap<String, f64>>)
     });
 
     let mut seen: HashSet<String> = HashSet::with_capacity(existing.len());
-    let mut upserts: Vec<(String, String, String, String, String, String, f64, i64, i64, Option<f64>, Option<f64>)> =
-        Vec::new();
+    type UpsertRow = (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        f64,
+        i64,
+        i64,
+        Option<f64>,
+        Option<f64>,
+    );
+    let mut upserts: Vec<UpsertRow> = Vec::new();
 
-    for entry in WalkDir::new(lib_dir).follow_links(false).into_iter().flatten() {
+    for entry in WalkDir::new(lib_dir)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+    {
         if !entry.file_type().is_file() {
             continue;
         }
@@ -281,15 +297,14 @@ mod tests {
         assert_eq!(cat, "General");
         assert_eq!(title, "Loose & Track");
 
-        let (creator, cat, title) = classify_library_path(&["Synthwave", "Night Drive.mp3"], "Night Drive");
+        let (creator, cat, title) =
+            classify_library_path(&["Synthwave", "Night Drive.mp3"], "Night Drive");
         assert_eq!(creator, "Synthwave");
         assert_eq!(cat, "General");
         assert_eq!(title, "Night Drive");
 
-        let (creator, cat, _) = classify_library_path(
-            &["Podcasts-Library", "Tech", "Episode 1.mp3"],
-            "Episode 1",
-        );
+        let (creator, cat, _) =
+            classify_library_path(&["Podcasts-Library", "Tech", "Episode 1.mp3"], "Episode 1");
         assert_eq!(creator, "Podcasts");
         assert_eq!(cat, "Tech");
 

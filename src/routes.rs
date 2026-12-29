@@ -57,8 +57,14 @@ pub fn build_router(state: AppState) -> Router {
     let post_routes = Router::new()
         .route("/api/playlist", post(api_playlist_post))
         .route("/api/smartplaylist", post(api_smartplaylist_post))
-        .route("/api/progress", get(api_progress_get).post(api_progress_post))
-        .route("/api/bookmarks", get(api_bookmarks_get).post(api_bookmarks_post))
+        .route(
+            "/api/progress",
+            get(api_progress_get).post(api_progress_post),
+        )
+        .route(
+            "/api/bookmarks",
+            get(api_bookmarks_get).post(api_bookmarks_post),
+        )
         .route("/api/loops", get(api_loops_get).post(api_loops_post))
         .route("/api/samples", get(api_samples_get).post(api_samples_post))
         .route("/api/tags", get(api_tags_get).post(api_tags_post))
@@ -73,7 +79,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/", get(static_index).head(static_index))
         .route("/app.js", get(static_app_js).head(static_app_js))
         .route("/app.css", get(static_app_css).head(static_app_css))
-        .route("/placeholder.svg", get(placeholder_svg).head(placeholder_svg))
+        .route(
+            "/placeholder.svg",
+            get(placeholder_svg).head(placeholder_svg),
+        )
         .route(
             "/manifest.webmanifest",
             get(static_manifest).head(static_manifest),
@@ -84,7 +93,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/index.json", get(api_index_json).head(api_index_json))
         .route("/api/durations", get(api_durations))
         .route("/api/rescan", get(api_rescan).post(api_rescan))
-        .route("/api/settings", get(api_settings_get).post(api_settings_post))
+        .route(
+            "/api/settings",
+            get(api_settings_get).post(api_settings_post),
+        )
         .route("/api/listen", get(api_listen).post(api_listen))
         .route("/api/fav", get(api_fav))
         .route("/api/history", get(api_history).post(api_history_post))
@@ -254,13 +266,7 @@ async fn static_app_css(
     headers: HeaderMap,
 ) -> Response {
     serve_static_cached(
-        &st,
-        "app.css",
-        "text/css",
-        "no-cache",
-        true,
-        method,
-        &headers,
+        &st, "app.css", "text/css", "no-cache", true, method, &headers,
     )
     .await
 }
@@ -360,7 +366,6 @@ async fn api_index_json(
     serve_precompressed_blob(&blob, "application/json", "no-cache", method, &headers)
 }
 
-
 #[derive(Deserialize, Default)]
 struct ListenBody {
     secs: Option<f64>,
@@ -373,7 +378,9 @@ async fn api_listen(
     body: Option<Json<ListenBody>>,
 ) -> Response {
     if method == Method::GET {
-        let days = st.db.kv_get_or::<HashMap<String, f64>>("listendays", HashMap::new());
+        let days = st
+            .db
+            .kv_get_or::<HashMap<String, f64>>("listendays", HashMap::new());
         return json_no_cache(json!({"days": days}));
     }
     let secs = body.and_then(|b| b.0.secs).unwrap_or(0.0);
@@ -396,7 +403,9 @@ struct SettingsBody {
 }
 
 async fn api_settings_get(State(st): State<AppState>) -> Response {
-    let mut s = st.db.kv_get_or::<serde_json::Value>("settings", json!({"cover_fallback": "gb"}));
+    let mut s = st
+        .db
+        .kv_get_or::<serde_json::Value>("settings", json!({"cover_fallback": "gb"}));
     if s.get("cover_fallback").is_none() {
         s["cover_fallback"] = json!("gb");
     }
@@ -411,9 +420,11 @@ async fn api_settings_post(
         .and_then(|b| b.0.cover_fallback)
         .unwrap_or_else(|| "gb".to_string());
     let fb = if fb == "creator" { "creator" } else { "gb" };
-    let _ = st.db.kv_update("settings", json!({"cover_fallback": "gb"}), |s| {
-        s["cover_fallback"] = json!(fb);
-    });
+    let _ = st
+        .db
+        .kv_update("settings", json!({"cover_fallback": "gb"}), |s| {
+            s["cover_fallback"] = json!(fb);
+        });
     json_no_cache(json!({"ok": true, "cover_fallback": fb}))
 }
 
@@ -560,9 +571,7 @@ async fn stream_file(
 fn sanitize_download_filename(title: &str) -> String {
     let mut cleaned = String::with_capacity(title.len());
     for ch in title.chars() {
-        if matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-            || !ch.is_ascii()
-        {
+        if matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || !ch.is_ascii() {
             // non-ASCII (hearts, emoji, smart quotes) is invalid inside the HTTP
             // Content-Disposition filename="…" quoted-string and panicked the handler
             cleaned.push(' ');
@@ -773,7 +782,6 @@ async fn api_fav(State(st): State<AppState>, Query(q): Query<FavQuery>) -> Respo
     json_no_cache(json!({"ok": true, "favs": favs}))
 }
 
-
 #[derive(Clone, Serialize, Deserialize)]
 struct ListenEntry {
     hid: String,
@@ -832,7 +840,6 @@ async fn api_history(State(st): State<AppState>, Query(q): Query<IdQuery>) -> Re
     json_no_cache(json!({"ok": true}))
 }
 
-
 #[derive(Deserialize)]
 struct HistoryPost {
     action: Option<String>,
@@ -853,35 +860,42 @@ async fn api_history_post(State(st): State<AppState>, Json(body): Json<HistoryPo
             let now = unix_now_ms();
             let pos = body.pos.unwrap_or(0.0);
             let dur = body.dur.unwrap_or(0.0);
-            let hist = st.db.kv_update("listen_history", Vec::<ListenEntry>::new(), |hist| {
-                if let Some(top) = hist.first_mut() {
-                    if top.id == item.id && now.saturating_sub(top.ts) <= 60_000 {
-                        top.ts = now;
-                        top.pos = pos;
-                        top.dur = dur;
-                        return;
+            let hist = st
+                .db
+                .kv_update("listen_history", Vec::<ListenEntry>::new(), |hist| {
+                    if let Some(top) = hist.first_mut() {
+                        if top.id == item.id && now.saturating_sub(top.ts) <= 60_000 {
+                            top.ts = now;
+                            top.pos = pos;
+                            top.dur = dur;
+                            return;
+                        }
                     }
-                }
-                let hid = format!("{now}-{:x}", rand::random::<u32>());
-                hist.insert(0, ListenEntry {
-                    hid,
-                    id: item.id.clone(),
-                    ts: now,
-                    pos,
-                    dur,
+                    let hid = format!("{now}-{:x}", rand::random::<u32>());
+                    hist.insert(
+                        0,
+                        ListenEntry {
+                            hid,
+                            id: item.id.clone(),
+                            ts: now,
+                            pos,
+                            dur,
+                        },
+                    );
+                    if hist.len() > 200 {
+                        hist.truncate(200);
+                    }
                 });
-                if hist.len() > 200 {
-                    hist.truncate(200);
-                }
-            });
             st.bump_revision();
             listen_history_response(hist)
         }
         "delete" => {
             let hid = body.hid.unwrap_or_default();
-            let hist = st.db.kv_update("listen_history", Vec::<ListenEntry>::new(), |hist| {
-                hist.retain(|e| e.hid != hid);
-            });
+            let hist = st
+                .db
+                .kv_update("listen_history", Vec::<ListenEntry>::new(), |hist| {
+                    hist.retain(|e| e.hid != hid);
+                });
             st.bump_revision();
             listen_history_response(hist)
         }
@@ -890,10 +904,13 @@ async fn api_history_post(State(st): State<AppState>, Json(body): Json<HistoryPo
             st.bump_revision();
             listen_history_response(Vec::new())
         }
-        _ => (StatusCode::BAD_REQUEST, Json(json!({"error": "unknown action"}))).into_response(),
+        _ => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "unknown action"})),
+        )
+            .into_response(),
     }
 }
-
 
 fn unix_now_ms_backup() -> i64 {
     SystemTime::now()
@@ -943,10 +960,18 @@ async fn api_backup_get(State(st): State<AppState>) -> Response {
 
 async fn api_backup_post(State(st): State<AppState>, Json(body): Json<Value>) -> Response {
     let Some(obj) = body.as_object() else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid backup"}))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid backup"})),
+        )
+            .into_response();
     };
     let Some(state) = obj.get("state").and_then(|s| s.as_object()) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid backup"}))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid backup"})),
+        )
+            .into_response();
     };
     let mut restored: Vec<String> = Vec::new();
     let known = [
@@ -966,12 +991,19 @@ async fn api_backup_post(State(st): State<AppState>, Json(body): Json<Value>) ->
         }
     }
     if let Some(v) = state.get("history") {
-        let is_log = v.as_array().map(|a| a.iter().any(|e| e.is_object())).unwrap_or(false)
+        let is_log = v
+            .as_array()
+            .map(|a| a.iter().any(|e| e.is_object()))
+            .unwrap_or(false)
             || v.as_array().map(|a| a.is_empty()).unwrap_or(false);
         if is_log {
             st.db.kv_set("listen_history", v);
             restored.push("history".to_string());
-        } else if v.as_array().map(|a| a.iter().all(|e| e.is_string())).unwrap_or(false) {
+        } else if v
+            .as_array()
+            .map(|a| a.iter().all(|e| e.is_string()))
+            .unwrap_or(false)
+        {
             st.db.kv_set("history", v);
             restored.push("recent".to_string());
         }
@@ -1032,17 +1064,17 @@ async fn api_roulette(State(st): State<AppState>, Query(q): Query<RouletteQuery>
 
     let hist_vec: Vec<String> = st.db.kv_get_or("history", Vec::new());
     let recent_start = hist_vec.len().saturating_sub(40);
-    let hist_set: HashSet<&str> = hist_vec[recent_start..].iter().map(|s| s.as_str()).collect();
+    let hist_set: HashSet<&str> = hist_vec[recent_start..]
+        .iter()
+        .map(|s| s.as_str())
+        .collect();
 
     let chosen: Option<Arc<TrackItem>> = {
         let guard = st.index.read().expect("index rwlock poisoned");
         let pool: Vec<&Arc<TrackItem>> = guard
             .items
             .iter()
-            .filter(|e| {
-                (cat.is_empty() || e.cat == cat)
-                    && (cr.is_empty() || e.creator == cr)
-            })
+            .filter(|e| (cat.is_empty() || e.cat == cat) && (cr.is_empty() || e.creator == cr))
             .collect();
 
         let fresh: Vec<&Arc<TrackItem>> = pool
@@ -1078,7 +1110,10 @@ async fn api_new(State(st): State<AppState>, Query(q): Query<NewQuery>) -> Respo
             .cloned()
             .collect()
     };
-    json_typed_no_cache(&NewResp { items, now: unix_now_f64() })
+    json_typed_no_cache(&NewResp {
+        items,
+        now: unix_now_f64(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -1111,9 +1146,7 @@ async fn api_search(State(st): State<AppState>, Query(q): Query<SearchQuery>) ->
             }
             if !ql.is_empty() {
                 let s = &guard.search[i];
-                if !s.title_l.contains(&ql)
-                    && !s.cat_l.contains(&ql)
-                    && !s.creator_l.contains(&ql)
+                if !s.title_l.contains(&ql) && !s.cat_l.contains(&ql) && !s.creator_l.contains(&ql)
                 {
                     continue;
                 }
@@ -1146,13 +1179,11 @@ async fn api_playlist_post(
     State(st): State<AppState>,
     body: Option<Json<PlaylistBody>>,
 ) -> Response {
-    let body = body
-        .map(|b| b.0)
-        .unwrap_or(PlaylistBody {
-            action: None,
-            name: None,
-            id: None,
-        });
+    let body = body.map(|b| b.0).unwrap_or(PlaylistBody {
+        action: None,
+        name: None,
+        id: None,
+    });
     let action = body.action.unwrap_or_default();
     let name: String = body
         .name
@@ -1163,30 +1194,30 @@ async fn api_playlist_post(
         .collect();
     let idv = body.id.unwrap_or_default();
 
-    let pls = st
-        .db
-        .kv_update("playlists", HashMap::<String, Vec<String>>::new(), |pls| {
-            match action.as_str() {
-                "create" if !name.is_empty() => {
-                    pls.entry(name.clone()).or_default();
-                }
-                "delete" if !name.is_empty() => {
-                    pls.remove(&name);
-                }
-                "add" if !name.is_empty() && !idv.is_empty() => {
-                    let list = pls.entry(name.clone()).or_default();
-                    if !list.contains(&idv) {
-                        list.push(idv.clone());
-                    }
-                }
-                "remove" if !name.is_empty() && !idv.is_empty() => {
-                    if let Some(list) = pls.get_mut(&name) {
-                        list.retain(|x| x != &idv);
-                    }
-                }
-                _ => {}
+    let pls = st.db.kv_update(
+        "playlists",
+        HashMap::<String, Vec<String>>::new(),
+        |pls| match action.as_str() {
+            "create" if !name.is_empty() => {
+                pls.entry(name.clone()).or_default();
             }
-        });
+            "delete" if !name.is_empty() => {
+                pls.remove(&name);
+            }
+            "add" if !name.is_empty() && !idv.is_empty() => {
+                let list = pls.entry(name.clone()).or_default();
+                if !list.contains(&idv) {
+                    list.push(idv.clone());
+                }
+            }
+            "remove" if !name.is_empty() && !idv.is_empty() => {
+                if let Some(list) = pls.get_mut(&name) {
+                    list.retain(|x| x != &idv);
+                }
+            }
+            _ => {}
+        },
+    );
     st.bump_revision();
     json_no_cache(json!({"ok": true, "playlists": pls}))
 }
@@ -1235,7 +1266,6 @@ async fn api_smartplaylist_post(
 struct ProgressQuery {
     client: Option<String>,
 }
-
 
 #[derive(Deserialize)]
 struct BookmarkBody {
@@ -1320,10 +1350,7 @@ async fn api_loops_get(State(st): State<AppState>) -> Response {
     json_no_cache(json!({"loops": loops}))
 }
 
-async fn api_loops_post(
-    State(st): State<AppState>,
-    body: Option<Json<LoopBody>>,
-) -> Response {
+async fn api_loops_post(State(st): State<AppState>, body: Option<Json<LoopBody>>) -> Response {
     let body = body.map(|b| b.0).unwrap_or(LoopBody {
         action: None,
         id: None,
@@ -1383,7 +1410,6 @@ async fn api_loops_post(
     json_no_cache(json!({"ok": true, "loops": loops}))
 }
 
-
 #[derive(Deserialize)]
 struct SampleBody {
     action: Option<String>,
@@ -1400,10 +1426,7 @@ async fn api_samples_get(State(st): State<AppState>) -> Response {
     json_no_cache(json!({"samples": samples}))
 }
 
-async fn api_samples_post(
-    State(st): State<AppState>,
-    body: Option<Json<SampleBody>>,
-) -> Response {
+async fn api_samples_post(State(st): State<AppState>, body: Option<Json<SampleBody>>) -> Response {
     let body = body.map(|b| b.0).unwrap_or(SampleBody {
         action: None,
         id: None,
@@ -1427,40 +1450,38 @@ async fn api_samples_post(
         .take(64)
         .collect();
 
-    let samples = st
-        .db
-        .kv_update("samples", Vec::<Value>::new(), |list| {
-            if action == "add"
-                && !idv.is_empty()
-                && a.is_finite()
-                && b.is_finite()
-                && a >= 0.0
-                && b > a + 0.4
-            {
-                let ts = (unix_now_f64() * 1000.0) as u64;
-                let r: u32 = rand::random();
-                let new_sid = format!("s_{ts:x}_{:04x}", r & 0xffff);
-                let ra = (a * 10.0).round() / 10.0;
-                let rb = (b * 10.0).round() / 10.0;
-                list.insert(
-                    0,
-                    json!({
-                        "sid": new_sid,
-                        "id": idv,
-                        "a": ra,
-                        "b": rb,
-                        "label": label,
-                        "loop_mode": loop_mode,
-                        "created": ts / 1000,
-                    }),
-                );
-                if list.len() > 200 {
-                    list.truncate(200);
-                }
-            } else if action == "delete" && !sid.is_empty() {
-                list.retain(|x| x.get("sid").and_then(|v| v.as_str()) != Some(sid.as_str()));
+    let samples = st.db.kv_update("samples", Vec::<Value>::new(), |list| {
+        if action == "add"
+            && !idv.is_empty()
+            && a.is_finite()
+            && b.is_finite()
+            && a >= 0.0
+            && b > a + 0.4
+        {
+            let ts = (unix_now_f64() * 1000.0) as u64;
+            let r: u32 = rand::random();
+            let new_sid = format!("s_{ts:x}_{:04x}", r & 0xffff);
+            let ra = (a * 10.0).round() / 10.0;
+            let rb = (b * 10.0).round() / 10.0;
+            list.insert(
+                0,
+                json!({
+                    "sid": new_sid,
+                    "id": idv,
+                    "a": ra,
+                    "b": rb,
+                    "label": label,
+                    "loop_mode": loop_mode,
+                    "created": ts / 1000,
+                }),
+            );
+            if list.len() > 200 {
+                list.truncate(200);
             }
-        });
+        } else if action == "delete" && !sid.is_empty() {
+            list.retain(|x| x.get("sid").and_then(|v| v.as_str()) != Some(sid.as_str()));
+        }
+    });
     st.bump_revision();
     json_no_cache(json!({"ok": true, "samples": samples}))
 }
@@ -1575,7 +1596,6 @@ async fn api_sample_export(
         .unwrap()
 }
 
-
 #[derive(Deserialize)]
 struct TagsBody {
     action: Option<String>,
@@ -1602,10 +1622,7 @@ async fn api_tags_get(State(st): State<AppState>) -> Response {
     json_no_cache(json!({"tags": tags}))
 }
 
-async fn api_tags_post(
-    State(st): State<AppState>,
-    body: Option<Json<TagsBody>>,
-) -> Response {
+async fn api_tags_post(State(st): State<AppState>, body: Option<Json<TagsBody>>) -> Response {
     let body = body.map(|b| b.0).unwrap_or(TagsBody {
         action: None,
         id: None,
@@ -1715,7 +1732,8 @@ async fn api_waveform(
     let bins_n = q.bins.unwrap_or(100).clamp(16, 200);
     let mtime = item.m;
     let etag = format!("W/\"wf-{}-{}-{}\"", item.id, mtime, bins_n);
-    let etag_hv = HeaderValue::from_str(&etag).unwrap_or_else(|_| HeaderValue::from_static("W/\"wf\""));
+    let etag_hv =
+        HeaderValue::from_str(&etag).unwrap_or_else(|_| HeaderValue::from_static("W/\"wf\""));
     if headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -1738,7 +1756,8 @@ async fn api_waveform(
         return StatusCode::NOT_FOUND.into_response();
     }
 
-    let bins = crate::media::waveform_for_track(&st, &item.id, mtime, &path, item.dur, bins_n).await;
+    let bins =
+        crate::media::waveform_for_track(&st, &item.id, mtime, &path, item.dur, bins_n).await;
     let body = serde_json::to_vec(&json!({"id": id, "bins": bins})).unwrap_or_default();
     Response::builder()
         .status(StatusCode::OK)
@@ -1752,10 +1771,7 @@ async fn api_waveform(
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-async fn api_progress_get(
-    State(st): State<AppState>,
-    Query(q): Query<ProgressQuery>,
-) -> Response {
+async fn api_progress_get(State(st): State<AppState>, Query(q): Query<ProgressQuery>) -> Response {
     let cid = q.client.unwrap_or_default();
     if cid.is_empty() {
         return json_no_cache(json!({"progress": null}));
@@ -2030,9 +2046,6 @@ mod tests {
         let s = sanitize_download_filename("No Need To Be Shy ♥");
         assert!(s.is_ascii(), "{s:?}");
         assert_eq!(s, "No Need To Be Shy.mp3");
-        assert!(HeaderValue::from_str(&format!(
-            r#"attachment; filename="{s}""#
-        ))
-        .is_ok());
+        assert!(HeaderValue::from_str(&format!(r#"attachment; filename="{s}""#)).is_ok());
     }
 }

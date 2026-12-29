@@ -213,9 +213,11 @@ impl Db {
 
     pub fn count_unprobed_art(&self) -> i64 {
         self.with_conn(|conn| {
-            conn.query_row("SELECT count(*) FROM files WHERE has_art IS NULL", [], |r| {
-                r.get(0)
-            })
+            conn.query_row(
+                "SELECT count(*) FROM files WHERE has_art IS NULL",
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or(0)
         })
     }

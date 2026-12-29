@@ -138,11 +138,13 @@ impl AppState {
 
     /// Front-end "Rescan Library": the scanner loop checks this every second.
     pub fn request_rescan(&self) {
-        self.rescan_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.rescan_flag
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn take_rescan(&self) -> bool {
-        self.rescan_flag.swap(false, std::sync::atomic::Ordering::SeqCst)
+        self.rescan_flag
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn bump_revision(&self) -> u64 {
@@ -184,7 +186,11 @@ impl AppState {
     }
 
     pub fn item_count(&self) -> usize {
-        self.index.read().expect("index rwlock poisoned").items.len()
+        self.index
+            .read()
+            .expect("index rwlock poisoned")
+            .items
+            .len()
     }
 
     /// Return pre-serialized & pre-compressed (raw + gzip + brotli) blob for /api/index.json.
@@ -202,7 +208,8 @@ impl AppState {
         let favs: Vec<String> = self.db.kv_get_or("favs", Vec::new());
         let recent: Vec<String> = self.db.kv_get_or("history", Vec::new());
         let history: Vec<Value> = self.db.kv_get_or("listen_history", Vec::new());
-        let playlists: HashMap<String, Vec<String>> = self.db.kv_get_or("playlists", HashMap::new());
+        let playlists: HashMap<String, Vec<String>> =
+            self.db.kv_get_or("playlists", HashMap::new());
         let plays: HashMap<String, i64> = self.db.kv_get_or("plays", HashMap::new());
         let smartplaylists: Vec<Value> = self.db.kv_get_or("smartplaylists", Vec::new());
         let bookmarks: HashMap<String, Vec<Value>> = self.db.kv_get_or("bookmarks", HashMap::new());
