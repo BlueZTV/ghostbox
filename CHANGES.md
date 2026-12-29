@@ -1,3 +1,9 @@
+# GhostBox 0.4.10
+
+- **Title Shows Track now works on iOS** (Safari, Chrome on iOS, home-screen PWA). iOS WebKit ignores
+  plain `document.title` updates, so the title is mirrored into a hidden iframe that it does honour.
+  The title also refreshes on `loadedmetadata` and when the tab becomes visible again.
+
 # GhostBox 0.4.9
 
 - Project scaffolding for public release: CI workflow (rustfmt, clippy `-D warnings`, tests on push

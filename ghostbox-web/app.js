@@ -771,9 +771,28 @@ function openNowPlaying(on) {
 
 const BASE_TITLE = document.title || "GhostBox";
 let titleTrack = localStorage.getItem("gbtitletrack") !== "0"; // per-device: show now-playing in the tab title
+let _titleFrame = null;
+function applyTitle(t) {
+  document.title = t;
+  // iOS WebKit (Safari, Chrome, home-screen PWA) ignores plain document.title updates.
+  // Mirror the title into a hidden iframe's document, which iOS does honour.
+  const plat = navigator.platform || "";
+  const iOS = /iP(hone|ad|od)/.test(plat) || (/Macintosh/.test(navigator.userAgent || "") && navigator.maxTouchPoints > 1);
+  if (!iOS) return;
+  try {
+    if (!_titleFrame) {
+      _titleFrame = document.createElement("iframe");
+      _titleFrame.setAttribute("aria-hidden", "true");
+      _titleFrame.tabIndex = -1;
+      _titleFrame.style.cssText = "position:absolute;width:0;height:0;border:0;visibility:hidden";
+      document.body.appendChild(_titleFrame);
+    }
+    _titleFrame.contentDocument.title = t;
+  } catch (e) {}
+}
 function syncTitle() {
   const base = BASE_TITLE;
-  document.title = (titleTrack && cur) ? (audio.paused ? "⏸ " : "▶ ") + cur.title + " — " + base : base;
+  applyTitle((titleTrack && cur) ? (audio.paused ? "⏸ " : "▶ ") + cur.title + " — " + base : base);
 }
 function syncTitleBtn() {
   const b = $("#titleBtn");
@@ -3355,6 +3374,9 @@ audio.addEventListener("play", commitPlayCount);
 audio.addEventListener("play", syncTitle);
 audio.addEventListener("pause", syncTitle);
 audio.addEventListener("ended", syncTitle);
+audio.addEventListener("loadedmetadata", syncTitle);
+audio.addEventListener("emptied", syncTitle);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) syncTitle(); });
 
 function recordListenHistory(x) {
   if (!x) return;
