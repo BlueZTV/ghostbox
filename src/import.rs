@@ -430,10 +430,9 @@ fn download_ytdlp(
             "--no-overwrites",
             "--no-playlist",
             "--download-archive",
-            "--referer",
-            entry_url,
         ])
         .arg(archive)
+        .args(["--referer", entry_url])
         .arg("-o")
         .arg(&out_tpl)
         .arg("--")
