@@ -1,3 +1,7 @@
+# GhostBox 0.4.20
+
+- Centered the "GB" monogram vertically in the app icon (it sat ~12% too high). Service worker v28.
+
 # GhostBox 0.4.19
 
 - New app icon: obsidian background, violet gradient "GB" monogram with a soft glow, full-bleed
