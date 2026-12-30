@@ -622,7 +622,9 @@ async fn audio_stream(
     stream_file(
         &path,
         "audio/mpeg",
-        "no-cache",
+        // Public so Cloudflare (Access is checked before cache) and the browser can cache
+        // audio: repeat plays arrive from the edge instead of the 5 Mbps home uplink.
+        "public, max-age=604800",
         dl,
         method == Method::HEAD,
         &headers,

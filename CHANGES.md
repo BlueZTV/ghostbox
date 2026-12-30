@@ -1,3 +1,9 @@
+# GhostBox 0.4.17
+
+- `/audio` responses now send `Cache-Control: public, max-age=604800` instead of `no-cache`, so a
+  CDN in front of the app (Cloudflare, which checks Access before cache) and the browser can cache
+  tracks: repeat listens and seeks come from cache instead of re-crossing the origin uplink.
+
 # GhostBox 0.4.16
 
 - **Cover-art enforcement in the importer**: `+ Add Creator` / `ghostbox import` now
