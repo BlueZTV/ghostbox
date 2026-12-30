@@ -1,3 +1,22 @@
+# GhostBox 0.4.16
+
+- **Cover-art enforcement in the importer**: `+ Add Creator` / `ghostbox import` now
+  fetches thumbnails as files (`--write-thumbnail --convert-thumbnails jpg`, with the source page as
+  `--referer` so hotlink-protected image CDNs answer) and attaches the cover itself with ffmpeg
+  instead of relying on yt-dlp's `--embed-thumbnail` post-processor (which could abort the whole
+  download on those hosts). After each download it checks the MP3 for an APIC frame and logs how
+  many files still lack cover art.
+
+# GhostBox 0.4.15
+
+- **Creator importer is now Rust.** The Python helper (`tools/add_creator.py`) is gone; the importer
+  is a module inside the `ghostbox` binary (`src/import.rs`), used by `+ Add Creator` in-process and
+  runnable directly as `ghostbox import <url> [--category NAME] [--folder-suffix SUF] [--lib DIR]`.
+  It still shells out to `yt-dlp` for video sites and `ffmpeg` for audio conversion, and keeps the
+  custom scraper for profile-style audio hosts. No external script or `tools/` directory is needed;
+  the Docker image and release tarballs no longer ship Python code. `GHOSTBOX_ADD_CREATOR_CMD` stays
+  as an optional external override.
+
 # GhostBox 0.4.14
 
 - Categories are generic library words (Podcasts, ASMR, Music, Ambient, ...). The import tool no

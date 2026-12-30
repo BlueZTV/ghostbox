@@ -1935,10 +1935,46 @@ fn spawn_add_creator_task(st: AppState, url: String) {
 
         let script = st.config.add_creator_cmd.clone();
         if script.is_empty() {
-            let mut ads = st.add_status.write().unwrap();
-            ads.status = "error".to_string();
-            ads.log = "GHOSTBOX_ADD_CREATOR_CMD is not configured".to_string();
-            ads.finished = Some(unix_now_f64());
+            // Built-in Rust importer: runs in-process, no external script needed.
+            let lib = st.config.lib_dir.clone();
+            let url_c = url.clone();
+            let outcome = tokio::task::spawn_blocking(move || {
+                let mut lines: Vec<String> = Vec::new();
+                let r =
+                    crate::import::run(&url_c, &lib, "", None, &mut |l| lines.push(l.to_string()));
+                (r, lines)
+            })
+            .await;
+            {
+                let mut ads = st.add_status.write().unwrap();
+                match outcome {
+                    Ok((Ok(()), lines)) => {
+                        ads.status = "done".to_string();
+                        ads.log = tail_chars(&lines.join("\n"), 500);
+                    }
+                    Ok((Err(e), lines)) => {
+                        ads.status = "error".to_string();
+                        let mut all = lines.join("\n");
+                        if !all.is_empty() {
+                            all.push('\n');
+                        }
+                        all.push_str(&e);
+                        ads.log = tail_chars(&all, 500);
+                    }
+                    Err(e) => {
+                        ads.status = "error".to_string();
+                        ads.log = e.to_string().chars().take(300).collect();
+                    }
+                }
+                ads.finished = Some(unix_now_f64());
+            }
+            let st2 = st.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if scan(&st2.db, &st2.config.lib_dir, None) {
+                    st2.reload_index();
+                }
+            })
+            .await;
             return;
         }
         let res = tokio::time::timeout(

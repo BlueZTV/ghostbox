@@ -29,7 +29,6 @@ jobs:
           cp target/x86_64-unknown-linux-musl/release/ghostbox "$dir/"
           cp target/x86_64-unknown-linux-musl/release/ghostbox-mcp "$dir/"
           cp -r ghostbox-web "$dir/ghostbox-web"
-          cp -r tools "$dir/tools"
           cp README.md AGENTS.md LICENSE CHANGES.md "$dir/"
           tar czf "$dir.tar.gz" "$dir"
           sha256sum "$dir.tar.gz" > SHA256SUMS-x86_64

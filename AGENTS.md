@@ -6,7 +6,7 @@ GhostBox is a self-hosted audio library: one Rust binary (`ghostbox`) that scans
 
 ## 1. Install
 
-Dependencies: `ffprobe` from the ffmpeg package for durations, waveforms and clip export, plus `python3` and `yt-dlp` only if the user wants `+ Add Creator` from URLs. The Rust part needs nothing beyond the binaries in the release tarball.
+Dependencies: `ffprobe`/`ffmpeg` from the ffmpeg package for durations, waveforms, cover art and clip export, and `yt-dlp` on PATH only if the user wants `+ Add Creator` from video sites (the importer is built into the `ghostbox` binary; no Python code ships in this repo).
 
 ### From a release tarball (recommended)
 
@@ -23,7 +23,7 @@ sudo mkdir -p /opt/ghostbox
 sudo cp -r ghostbox-web tools /opt/ghostbox/
 ```
 
-Put the extracted `tools/` directory next to `ghostbox-web` (or in the working directory), because the default `+ Add Creator` command resolves `tools/add_creator.py` relative to the web directory's parent.
+No extra directories are needed for `+ Add Creator`: the importer is built into `ghostbox` (also runnable as `ghostbox import <url> [--category NAME] [--lib DIR]`).
 
 ### With Docker
 
@@ -54,7 +54,7 @@ All settings are environment variables. The defaults are chosen for a local inst
 | `GHOSTBOX_BIND` | `0.0.0.0` | Use `127.0.0.1` unless a reverse proxy fronts the app. |
 | `GHOSTBOX_PORT` | `8420` | One `ghostbox` per port. Check with `ss -ltn` before starting. |
 | `GHOSTBOX_FFPROBE` | `ffprobe` | Full path if ffprobe is not on the service PATH. |
-| `GHOSTBOX_ADD_CREATOR_CMD` | `python3 tools/add_creator.py` when present | Command run for `+ Add Creator`, URL passed as `$1`. |
+| `GHOSTBOX_ADD_CREATOR_CMD` | unset (built-in importer) | External command replacing the built-in importer for `+ Add Creator`, URL passed as `$1`. |
 | `GHOSTBOX_FETCH_CMD` | unset | Optional fetch hook. |
 | `GHOSTBOX_SCAN_INTERVAL_SECS` | `15` | Background rescan interval. |
 | `GHOSTBOX_BACKUP_DIR` / `GHOSTBOX_BACKUP_KEEP` | `<data>/backups` / `14` | Nightly SQLite snapshot at 04:15 local. |
@@ -144,7 +144,7 @@ curl -fsS -X POST http://127.0.0.1:8420/api/addcreator \
 curl -fsS http://127.0.0.1:8420/api/addcreator/status
 ```
 
-The importer (`tools/add_creator.py`, driven by yt-dlp) takes YouTube channels, playlists and single videos, plus other sites supported by yt-dlp and the script's own profile scrapers. Downloading a large channel can take many minutes; poll the status endpoint rather than blocking a shell.
+The importer (Rust, in `ghostbox`; driven by yt-dlp for video sites) takes YouTube channels, playlists and single videos, plus other sites supported by yt-dlp and its own profile scrapers. Downloading a large channel can take many minutes; poll the status endpoint rather than blocking a shell.
 
 ## 6. MCP server
 
@@ -167,11 +167,11 @@ Tools: `library_overview`, `list_creators`, `search`, `add_creator` (url, wait=t
 
 ## 7. Common maintenance tasks
 
-- **Upgrade**: stop the service, replace `ghostbox` and `ghostbox-mcp`, copy the new `ghostbox-web/` and `tools/`, start it, run the section 3 checks. State in `GHOSTBOX_DATA_DIR` survives upgrades.
+- **Upgrade**: stop the service, replace `ghostbox` and `ghostbox-mcp`, copy the new `ghostbox-web/`, start it, run the section 3 checks. State in `GHOSTBOX_DATA_DIR` survives upgrades.
 - **Backup**: `curl -fsS http://127.0.0.1:8420/api/backup > ghostbox-backup.json` exports favourites, playlists, tags, bookmarks, loops, samples and play counts. The server also writes a SQLite snapshot nightly into `GHOSTBOX_BACKUP_DIR`.
 - **Lost admin state**: restore via `POST /api/backup` with the JSON file body (`{"state":{...}}`).
 - **Port already in use**: pick another `GHOSTBOX_PORT`, update the systemd unit, proxy and any bookmarks, and keep `GHOSTBOX_URL` in sync with the MCP clients.
-- **Add Creator button hidden**: `GET /api/index.json` has `has_add_creator`; it is true only when `GHOSTBOX_ADD_CREATOR_CMD` is set or `tools/add_creator.py` is found next to the web directory.
+- **Add Creator button hidden**: `GET /api/index.json` has `has_add_creator`; the built-in importer means it is always true. If an import errors, check `yt-dlp` is on PATH (`ghostbox import <url>` in a shell shows the same log).
 
 ## 8. Guardrails
 

@@ -74,36 +74,12 @@ impl Config {
             .unwrap_or_default()
             .trim()
             .to_string();
-        let add_creator_cmd = {
-            let from_env = env::var("GHOSTBOX_ADD_CREATOR_CMD")
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            if !from_env.is_empty() {
-                from_env
-            } else {
-                // Default to the bundled importer (tools/add_creator.py) when it sits next
-                // to the install: web dir's parent, the cwd, or next to the binary.
-                let mut cands: Vec<PathBuf> = Vec::new();
-                if let Some(parent) = web_dir.parent() {
-                    cands.push(parent.join("tools/add_creator.py"));
-                }
-                cands.push(PathBuf::from("tools/add_creator.py"));
-                if let Ok(exe) = env::current_exe() {
-                    if let Some(dir) = exe.parent() {
-                        cands.push(dir.join("tools/add_creator.py"));
-                        if let Some(grand) = dir.parent() {
-                            cands.push(grand.join("tools/add_creator.py"));
-                        }
-                    }
-                }
-                cands
-                    .into_iter()
-                    .find(|c| c.is_file())
-                    .map(|c| format!("python3 {}", c.display()))
-                    .unwrap_or_default()
-            }
-        };
+        // Optional external override. Empty means use the built-in Rust importer
+        // (no script needed); set GHOSTBOX_ADD_CREATOR_CMD to plug in your own hook.
+        let add_creator_cmd = env::var("GHOSTBOX_ADD_CREATOR_CMD")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
 
         let scan_interval_secs = env::var("GHOSTBOX_SCAN_INTERVAL_SECS")
             .ok()

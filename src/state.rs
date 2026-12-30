@@ -236,7 +236,7 @@ impl AppState {
         let etag = format!(r#"W/"gb-r{rev}""#);
         let raw = {
             let guard = self.index.read().expect("index rwlock poisoned");
-            let has_add_creator = !self.config.add_creator_cmd.is_empty();
+            let has_add_creator = true; // built-in Rust importer is always available
             let mut names: Vec<String> = Vec::new();
             let mut nidx: HashMap<String, usize> = HashMap::new();
             let rows: Vec<serde_json::Value> = guard

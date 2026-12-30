@@ -13,7 +13,7 @@ Point it at a library folder and open it in a browser. You get a dark, purple-ac
 
 GhostBox is built around creator libraries. A folder tree of `<Creator>/<Category>/<Track>.mp3` works for podcast archives, YouTube channels, ASMR, music collections, or anything you can sort by creator.
 
-`+ Add Creator` takes a link. Paste a YouTube channel, playlist or single video, or a URL from any site the bundled [yt-dlp](https://github.com/yt-dlp/yt-dlp) importer (`tools/add_creator.py`) handles, and each item lands as an MP3 with metadata and cover art under `<Creator>/<Category>/`.
+`+ Add Creator` takes a link. Paste a YouTube channel, playlist or single video, or a URL from any site [yt-dlp](https://github.com/yt-dlp/yt-dlp) handles, and the built-in Rust importer (part of the `ghostbox` binary) lands each item as an MP3 with metadata and cover art under `<Creator>/<Category>/`. The same import runs from a shell with `ghostbox import <url> [--category NAME]`.
 
 Running this with an AI agent? [AGENTS.md](AGENTS.md) has a step-by-step install, verify and manage guide written for agents.
 
@@ -54,7 +54,7 @@ Running this with an AI agent? [AGENTS.md](AGENTS.md) has a step-by-step install
 - **SQLite store in WAL mode** for files, favourites, plays, history, playlists, smart playlists, tags, bookmarks, loops and samples, with JSON backup and restore.
 - **Sync Code.** Per-device playback progress under a shared code, so you can resume on another device without an account.
 - **Installable PWA.** Service-worker shell cache and offline track saving. Saved tracks keep HTTP 206 Range support so they still seek, and an offline filter chip lists them.
-- **Add Creator from a URL.** YouTube channels, playlists and videos plus other supported sites, through the bundled `tools/add_creator.py`. Set `GHOSTBOX_ADD_CREATOR_CMD` to use a different importer, or `GHOSTBOX_FETCH_CMD` for a fetch hook.
+- **Add Creator from a URL.** YouTube channels, playlists and videos plus other supported sites, through the built-in Rust importer (it shells out to `yt-dlp` on PATH; no Python in this repo). Set `GHOSTBOX_ADD_CREATOR_CMD` to use a different importer, or `GHOSTBOX_FETCH_CMD` for a fetch hook.
 - **Creator icons for coverless tracks.** Put `<Creator>.jpg` in the pfp folder and the Tools / Creator Icons toggle swaps the GB placeholder for that picture.
 - **Tag manager.** Tools / Tag Manager lists each tag with its count, renames or deletes across the library, and applies or removes a tag on the current selection.
 - **Smart shuffle.** Shuffle weights picks toward unplayed tracks, with a per-device toggle back to plain random.
@@ -135,7 +135,7 @@ Categories are not a fixed list: the folder name under each creator is the categ
 | `GHOSTBOX_BIND` | `0.0.0.0` | Listen address |
 | `GHOSTBOX_PORT` | `8420` | Listen port |
 | `GHOSTBOX_DB_PATH` | `<data>/ghostbox.db` | SQLite path |
-| `GHOSTBOX_ADD_CREATOR_CMD` | `python3 tools/add_creator.py` if present | Command run for `+ Add Creator`, with the submitted URL as `$1`. Defaults to the bundled yt-dlp importer when `tools/add_creator.py` is found. |
+| `GHOSTBOX_ADD_CREATOR_CMD` | unset (built-in importer) | External command run for `+ Add Creator` instead of the built-in Rust importer, with the submitted URL as `$1`. |
 | `GHOSTBOX_FETCH_CMD` | unset | Optional fetch hook, URL as `$1`. |
 | `GHOSTBOX_SCAN_INTERVAL_SECS` | `15` | Background rescan interval |
 | `GHOSTBOX_FFPROBE` | `ffprobe` | ffprobe binary |

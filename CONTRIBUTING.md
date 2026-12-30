@@ -23,7 +23,7 @@ mkdir -p /tmp/gb-lib /tmp/gb-data
 GHOSTBOX_LIB_DIR=/tmp/gb-lib GHOSTBOX_DATA_DIR=/tmp/gb-data GHOSTBOX_WEB_DIR=./ghostbox-web GHOSTBOX_BIND=127.0.0.1 GHOSTBOX_PORT=8420 ./target/release/ghostbox
 ```
 
-Optional tools: `ffprobe` (ffmpeg) for durations and waveforms, `python3` + `yt-dlp` for the Add Creator importer (`tools/add_creator.py`), `ghostbox-mcp` for the MCP server.
+Optional tools: `ffprobe` (ffmpeg) for durations and waveforms, `yt-dlp` on PATH for the built-in Add Creator importer (Rust, inside `ghostbox`; also `ghostbox import <url>`), `ghostbox-mcp` for the MCP server.
 
 ## Style
 

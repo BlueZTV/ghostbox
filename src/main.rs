@@ -12,6 +12,11 @@ use std::time::Instant;
 
 #[tokio::main]
 async fn main() {
+    // CLI subcommand: `ghostbox import <url> [...]` runs the built-in importer standalone.
+    let cli_args: Vec<String> = std::env::args().collect();
+    if cli_args.get(1).map(|s| s.as_str()) == Some("import") {
+        std::process::exit(ghostbox::import::cli(&cli_args[2..]));
+    }
     let boot_t0 = Instant::now();
     let config = Config::from_env();
     let _ = fs::create_dir_all(&config.data_dir);

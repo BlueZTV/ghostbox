@@ -1,6 +1,6 @@
 [package]
 name = "ghostbox"
-version = "0.4.14"
+version = "0.4.16"
 edition = "2021"
 description = "Self-hosted audio library and PWA player — single Rust binary over a folder of MP3s"
 license = "MIT"
@@ -29,6 +29,7 @@ walkdir = "2"
 rand = "0.8"
 percent-encoding = "2"
 ureq = { version = "2", default-features = false, features = ["tls", "gzip"] }
+regex-lite = "0.1"
 
 [dev-dependencies]
 tempfile = "3"

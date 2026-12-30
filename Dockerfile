@@ -22,14 +22,12 @@ RUN apt-get update \
 COPY --from=builder /src/target/release/ghostbox /usr/local/bin/ghostbox
 COPY --from=builder /src/target/release/ghostbox-mcp /usr/local/bin/ghostbox-mcp
 COPY ghostbox-web /app/ghostbox-web
-COPY tools /app/tools
 
 ENV GHOSTBOX_BIND=0.0.0.0 \
     GHOSTBOX_PORT=8420 \
     GHOSTBOX_LIB_DIR=/library \
     GHOSTBOX_DATA_DIR=/data \
-    GHOSTBOX_WEB_DIR=/app/ghostbox-web \
-    GHOSTBOX_ADD_CREATOR_CMD="python3 /app/tools/add_creator.py"
+    GHOSTBOX_WEB_DIR=/app/ghostbox-web
 
 EXPOSE 8420
 VOLUME ["/data"]
