@@ -1,3 +1,7 @@
+# GhostBox 0.4.18
+
+- Reverted the 0.4.17 cache change: `/audio` responses send `Cache-Control: no-cache` again.
+
 # GhostBox 0.4.17
 
 - `/audio` responses now send `Cache-Control: public, max-age=604800` instead of `no-cache`, so a
