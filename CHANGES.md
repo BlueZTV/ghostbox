@@ -1,3 +1,7 @@
+# GhostBox 0.4.21
+
+- Cache-bust the app icon URLs (`?v=2` on the icon links, manifest icons and service-worker precache, SW v29) so browsers that cached the old icon fetch the new centred one.
+
 # GhostBox 0.4.20
 
 - Centered the "GB" monogram vertically in the app icon (it sat ~12% too high). Service worker v28.
