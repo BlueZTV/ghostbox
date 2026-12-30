@@ -3596,8 +3596,8 @@ function setupMediaSessionHandlers() {
   set("pause", () => audio.pause());
   set("previoustrack", () => { audio.currentTime = 0; updateMediaPosition(); });
   set("nexttrack", () => $("#nextb").click());
-  set("seekbackward", d => { seekBy(-(d.seekOffset || 15)); updateMediaPosition(); });
-  set("seekforward", d => { seekBy(d.seekOffset || 30); updateMediaPosition(); });
+  // no seekbackward/seekforward handlers: iOS/Android lock-screen then show
+  // previous/next track buttons instead of the ±10s skip buttons.
   set("seekto", d => {
     if (!d || typeof d.seekTime !== "number" || !isFinite(d.seekTime)) return;
     const duration = audio.duration;

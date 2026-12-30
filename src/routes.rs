@@ -89,6 +89,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/sw.js", get(static_sw).head(static_sw))
         .route("/icon-192.png", get(icon_192).head(icon_192))
+        .route("/icon-180.png", get(icon_180).head(icon_180))
         .route("/icon-512.png", get(icon_512).head(icon_512))
         .route("/api/index.json", get(api_index_json).head(api_index_json))
         .route("/api/durations", get(api_durations))
@@ -315,6 +316,19 @@ async fn icon_192(State(st): State<AppState>, method: Method, headers: HeaderMap
     serve_static_cached(
         &st,
         "icon-192.png",
+        "image/png",
+        "max-age=86400",
+        false,
+        method,
+        &headers,
+    )
+    .await
+}
+
+async fn icon_180(State(st): State<AppState>, method: Method, headers: HeaderMap) -> Response {
+    serve_static_cached(
+        &st,
+        "icon-180.png",
         "image/png",
         "max-age=86400",
         false,

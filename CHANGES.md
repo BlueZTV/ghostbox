@@ -1,3 +1,11 @@
+# GhostBox 0.4.19
+
+- New app icon: obsidian background, violet gradient "GB" monogram with a soft glow, full-bleed
+  square (no self-drawn border/corners) so iOS/Android masks look clean; added a 180x180
+  `apple-touch-icon` and the matching `/icon-180.png` route.
+- Lock-screen media controls: removed the seek-backward/seek-forward handlers so iOS/Android show
+  previous/next track buttons instead of the ±10 s skip buttons.
+
 # GhostBox 0.4.18
 
 - Reverted the 0.4.17 cache change: `/audio` responses send `Cache-Control: no-cache` again.
