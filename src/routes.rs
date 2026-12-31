@@ -873,20 +873,6 @@ async fn api_rate(State(st): State<AppState>, Query(q): Query<RateQuery>) -> Res
     json_no_cache(json!({"ok": true, "v": v, "n": ratings.len()}))
 }
 
-/// Per-track "came to this" counter (increments by one per call).
-async fn api_came(State(st): State<AppState>, Query(q): Query<IdQuery>) -> Response {
-    let id = q.id.unwrap_or_default();
-    let Some(item) = st.item_by_id(&id) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let n = st.db.kv_update("came", HashMap::<String, i64>::new(), |m| {
-        let e = m.entry(item.id.clone()).or_insert(0);
-        *e = (*e + 1).min(10_000);
-    });
-    st.bump_revision();
-    json_no_cache(json!({"ok": true, "came": n}))
-}
-
 /// DJ model: score every track 0..1 from local playback telemetry (completion rate,
 /// skip rate, favourites, thumbs, recency) plus a per-creator affinity prior, and
 /// exclude disliked tracks (rating -1 => s = -1). Cached in kv "dj_model", rebuilt
@@ -1095,13 +1081,13 @@ async fn security_headers(req: axum::extract::Request, next: axum::middleware::N
     if !h.contains_key(header::X_FRAME_OPTIONS) {
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     }
-    if !h.contains_key(&header::HeaderName::from_static("permissions-policy")) {
+    if !h.contains_key(header::HeaderName::from_static("permissions-policy")) {
         h.insert(
             header::HeaderName::from_static("permissions-policy"),
             HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=()"),
         );
     }
-    if !h.contains_key(&header::HeaderName::from_static("content-security-policy")) {
+    if !h.contains_key(header::HeaderName::from_static("content-security-policy")) {
         h.insert(
             header::HeaderName::from_static("content-security-policy"),
             HeaderValue::from_static(
