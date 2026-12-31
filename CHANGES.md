@@ -1,3 +1,7 @@
+# GhostBox 0.4.30
+
+- **Nerd EQ** (Tools menu toggle, per-device like creator icons): reveals a 10-band graphic EQ (32 Hz–16 kHz peaking bands, ±12 dB) in the Audio FX pane with a live purple frequency-response curve (pure-JS biquad math, plus grid + band markers). The 3-band sliders hide while nerd mode is on; the 10-band stage takes over the audio chain. Bands auto-save per device. Service worker v36.
+
 # GhostBox 0.4.29
 
 - Now Playing waveform: the played (purple) part now splits the exact bar at the playhead and the white playhead is centred on the true fraction (it was offset ~8px left because the has-wave thumb is 3px wide, not 16px) — purple and playhead line up. Mini-player thumb also uses its real width.

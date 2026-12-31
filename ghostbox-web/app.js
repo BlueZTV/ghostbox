@@ -2279,9 +2279,13 @@ let fxState = (() => {
     }
     if (typeof parsed.boost !== "number" || !isFinite(parsed.boost)) parsed.boost = 0;
     parsed.boost = Math.min(18, Math.max(0, parsed.boost));
+    parsed.spiral = !!parsed.spiral;
+    parsed.bands = (Array.isArray(parsed.bands) && parsed.bands.length === 10 && parsed.bands.every(Number.isFinite))
+      ? parsed.bands.map(v => Math.min(12, Math.max(-12, v)))
+      : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     return parsed;
   } catch (e) {
-    return { enabled: false, rg: false, viz: false, preset: "flat", bass: 0, mid: 0, treble: 0, boost: 0, user: { bass: 0, mid: 0, treble: 0 } };
+    return { enabled: false, rg: false, viz: false, preset: "flat", bass: 0, mid: 0, treble: 0, boost: 0, user: { bass: 0, mid: 0, treble: 0 }, bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], spiral: false };
   }
 })();
 
@@ -2308,6 +2312,11 @@ function ensureAudioGraph() {
     midNode.type = "peaking"; midNode.frequency.value = 1000; midNode.Q.value = 1.0;
     highNode = actx.createBiquadFilter();
     highNode.type = "highshelf"; highNode.frequency.value = 8000;
+    bandNodes = EQ_BAND_HZ.map(hz => {
+      const n = actx.createBiquadFilter();
+      n.type = "peaking"; n.frequency.value = hz; n.Q.value = 1.4; n.gain.value = 0;
+      return n;
+    });
     gainNode = actx.createGain();
     limiterNode = actx.createDynamicsCompressor();
     limiterNode.threshold.value = 0;
@@ -2321,7 +2330,17 @@ function ensureAudioGraph() {
     srcNode.connect(lowNode);
     lowNode.connect(midNode);
     midNode.connect(highNode);
-    highNode.connect(gainNode);
+highNode.connect(bandNodes[0]);
+bandNodes[0].connect(bandNodes[1]);
+bandNodes[1].connect(bandNodes[2]);
+bandNodes[2].connect(bandNodes[3]);
+bandNodes[3].connect(bandNodes[4]);
+bandNodes[4].connect(bandNodes[5]);
+bandNodes[5].connect(bandNodes[6]);
+bandNodes[6].connect(bandNodes[7]);
+bandNodes[7].connect(bandNodes[8]);
+bandNodes[8].connect(bandNodes[9]);
+bandNodes[9].connect(gainNode);
     gainNode.connect(limiterNode);
     limiterNode.connect(analyser);
     analyser.connect(actx.destination);
@@ -2338,7 +2357,7 @@ function applyAudioFx() {
       ? `(${cur.rg_gain > 0 ? "+" : ""}${cur.rg_gain.toFixed(1)} dB)`
       : "";
   }
-  const needsGraph = fxState.enabled || fxState.rg || fxState.viz;
+  const needsGraph = fxState.enabled || fxState.rg || fxState.viz || fxState.spiral;
   if (!needsGraph && !actx) {
     stopViz();
     return;
@@ -2348,6 +2367,9 @@ function applyAudioFx() {
   lowNode.gain.value = fxState.enabled ? fxState.bass : 0;
   midNode.gain.value = fxState.enabled ? fxState.mid : 0;
   highNode.gain.value = fxState.enabled ? fxState.treble : 0;
+  // Nerd mode: the 3-band stage flattens and the 10 peaking bands take over
+  if (bandNodes) bandNodes.forEach((n, i) => { n.gain.value = (fxState.enabled && nerdEq) ? (fxState.bands[i] || 0) : 0; });
+  if (fxState.enabled && nerdEq) { lowNode.gain.value = 0; midNode.gain.value = 0; highNode.gain.value = 0; }
 
   const boostDb = fxState.enabled ? Math.min(18, Math.max(0, fxState.boost || 0)) : 0;
   let linGain = Math.pow(10, boostDb / 20); // 0 dB -> 1.0x, +18 dB -> ~7.94x (~800%)
@@ -2375,7 +2397,7 @@ function applyAudioFx() {
     }
   }
 
-  if (fxState.viz && !audio.paused) startViz();
+  if ((fxState.viz || fxState.spiral) && !audio.paused) startViz();
   else stopViz();
 }
 
@@ -2405,18 +2427,18 @@ function drawSpecBars(cv, bins, count) {
 function startViz() {
   const cv = $("#npViz");
   const mini = $("#miniSpec");
-  if (!analyser || !fxState.viz || audio.paused) { stopViz(); return; }
+  if (!analyser || !(fxState.viz || fxState.spiral) || audio.paused) { stopViz(); return; }
   if (cv) cv.hidden = !npOpen;
   if (mini) mini.hidden = false;
   if (vizRaf) return;
   const bins = new Uint8Array(analyser.frequencyBinCount);
   const draw = () => {
     vizRaf = 0;
-    if (!fxState.viz || audio.paused) { stopViz(); return; }
+    if (!(fxState.viz || fxState.spiral) || audio.paused) { stopViz(); return; }
     analyser.getByteFrequencyData(bins);
     if (cv) cv.hidden = !npOpen;
-    if (mini) mini.hidden = false;
-    if (npOpen) drawSpecBars(cv, bins, 20);
+    if (mini) mini.hidden = !fxState.viz;
+    if (npOpen && fxState.viz) drawSpecBars(cv, bins, 20);
     drawSpecBars(mini, bins, 10);
     vizRaf = requestAnimationFrame(draw);
   };
@@ -2427,6 +2449,8 @@ function syncFxUi() {
   $("#fxEnable").checked = !!fxState.enabled;
   $("#fxRg").checked = !!fxState.rg;
   $("#fxViz").checked = !!fxState.viz;
+  const fsp = $("#fxSpiral");
+  if (fsp) fsp.checked = !!fxState.spiral;
   $("#eqBass").value = String(fxState.bass);
   $("#eqMid").value = String(fxState.mid);
   $("#eqTreble").value = String(fxState.treble);
@@ -2448,6 +2472,14 @@ function syncFxUi() {
   document.querySelectorAll("#fxPresets [data-preset]").forEach(b => {
     b.classList.toggle("on", b.dataset.preset === fxState.preset);
   });
+  const nerdSec = $("#nerdEqSec");
+  if (nerdSec) nerdSec.hidden = !nerdEq;
+  const hint = $("#nerdHint");
+  if (hint) hint.hidden = fxState.enabled;
+  const sl3 = document.querySelector(".fx-sliders");
+  if (sl3) sl3.hidden = nerdEq;
+  renderNerdEq();
+  drawEqCurve();
   applyAudioFx();
 }
 
@@ -2480,6 +2512,162 @@ for (const [id, key] of [["#eqBass", "bass"], ["#eqMid", "mid"], ["#eqTreble", "
     syncFxUi();
   });
 }
+
+// ---- Nerd EQ: 10-band graphic EQ + live response curve (per-device toggle)
+const EQ_BAND_HZ = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+const EQ_BAND_LBL = ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
+let bandNodes = null;
+let nerdEq = (() => { try { return localStorage.getItem("gbnerd") === "1"; } catch (e) { return false; } })();
+
+function syncNerdBtn() {
+  const b = $("#nerdBtn");
+  if (!b) return;
+  b.textContent = "Nerd EQ: " + (nerdEq ? "On" : "Off");
+  b.setAttribute("aria-pressed", nerdEq ? "true" : "false");
+}
+if ($("#nerdBtn")) $("#nerdBtn").onclick = () => {
+  nerdEq = !nerdEq;
+  try { localStorage.setItem("gbnerd", nerdEq ? "1" : "0"); } catch (e) {}
+  syncNerdBtn();
+  const sec = $("#nerdEqSec");
+  if (sec) sec.hidden = !nerdEq;
+  const sl3 = document.querySelector(".fx-sliders");
+  if (sl3) sl3.hidden = nerdEq;
+  if (nerdEq) { renderNerdEq(); drawEqCurve(); }
+  applyAudioFx();
+  showToast(nerdEq ? "Nerd EQ: 10-band (FX pane)" : "Nerd EQ: off");
+};
+syncNerdBtn();
+
+function renderNerdEq() {
+  const host = $("#eqBands");
+  if (!host || host.children.length) return;
+  EQ_BAND_LBL.forEach((lbl, i) => {
+    const l = document.createElement("label");
+    l.className = "fx-band";
+    const span = document.createElement("span");
+    span.textContent = lbl;
+    const inp = document.createElement("input");
+    inp.type = "range"; inp.min = "-12"; inp.max = "12"; inp.step = "0.5";
+    inp.dataset.band = String(i);
+    inp.value = String(fxState.bands[i] || 0);
+    const out = document.createElement("output");
+    const v = fxState.bands[i] || 0;
+    out.textContent = (v > 0 ? "+" : "") + v;
+    inp.addEventListener("input", () => {
+      const val = parseFloat(inp.value);
+      fxState.bands[i] = val;
+      out.textContent = (val > 0 ? "+" : "") + val;
+      saveFxState();
+      drawEqCurve();
+      applyAudioFx();
+    });
+    l.append(span, inp, out);
+    host.append(l);
+  });
+}
+
+// Pure-JS biquad magnitude (RBJ cookbook) so the curve draws without an AudioContext.
+const EQ_FS = 48000;
+function biquadDbAt(type, f0, q, gainDb, f) {
+  const A = Math.pow(10, gainDb / 40);
+  const w0 = 2 * Math.PI * f0 / EQ_FS, cw0 = Math.cos(w0), sw0 = Math.sin(w0);
+  let b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
+  if (type === "peaking") {
+    const al = sw0 / (2 * q);
+    b0 = 1 + al * A; b1 = -2 * cw0; b2 = 1 - al * A;
+    a0 = 1 + al / A; a1 = -2 * cw0; a2 = 1 - al / A;
+  } else if (type === "lowshelf") {
+    const S = 1, al = sw0 / 2 * Math.sqrt((A + 1 / A) * (1 / S - 1) + 2);
+    const tsa = 2 * Math.sqrt(A) * al;
+    b0 = A * ((A + 1) - (A - 1) * cw0 + tsa);
+    b1 = 2 * A * ((A - 1) - (A + 1) * cw0);
+    b2 = A * ((A + 1) - (A - 1) * cw0 - tsa);
+    a0 = (A + 1) + (A - 1) * cw0 + tsa;
+    a1 = -2 * ((A - 1) + (A + 1) * cw0);
+    a2 = (A + 1) + (A - 1) * cw0 - tsa;
+  } else { // highshelf
+    const S = 1, al = sw0 / 2 * Math.sqrt((A + 1 / A) * (1 / S - 1) + 2);
+    const tsa = 2 * Math.sqrt(A) * al;
+    b0 = A * ((A + 1) + (A - 1) * cw0 + tsa);
+    b1 = -2 * A * ((A - 1) + (A + 1) * cw0);
+    b2 = A * ((A + 1) + (A - 1) * cw0 - tsa);
+    a0 = (A + 1) - (A - 1) * cw0 + tsa;
+    a1 = 2 * ((A - 1) - (A + 1) * cw0);
+    a2 = (A + 1) - (A - 1) * cw0 - tsa;
+  }
+  const w = 2 * Math.PI * f / EQ_FS, c = Math.cos(w), s = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+  const num = Math.sqrt(Math.pow(b0 + b1 * c + b2 * c2, 2) + Math.pow(b1 * s + b2 * s2, 2));
+  const den = Math.sqrt(Math.pow(a0 + a1 * c + a2 * c2, 2) + Math.pow(a1 * s + a2 * s2, 2));
+  return den > 0 ? 20 * Math.log10(num / den) : 0;
+}
+
+function activeEqFilters() {
+  if (!fxState.enabled) return [];
+  if (nerdEq) {
+    return EQ_BAND_HZ.map((hz, i) => ({ type: "peaking", f0: hz, q: 1.4, g: fxState.bands[i] || 0 }));
+  }
+  return [
+    { type: "lowshelf", f0: 120, q: 1, g: fxState.bass || 0 },
+    { type: "peaking", f0: 1000, q: 1, g: fxState.mid || 0 },
+    { type: "highshelf", f0: 8000, q: 1, g: fxState.treble || 0 },
+  ];
+}
+
+function drawEqCurve() {
+  const cv = $("#eqCurve");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#07060b";
+  ctx.fillRect(0, 0, W, H);
+  const pad = 8, midY = H / 2, ampY = (H / 2) - 14;
+  const lo = Math.log10(20), hi = Math.log10(20000);
+  const xOf = f => pad + (Math.log10(Math.max(f, 20)) - lo) / (hi - lo) * (W - 2 * pad);
+  const yOf = db => midY - (db / 18) * ampY;
+  // grid
+  ctx.strokeStyle = "rgba(160,107,255,0.16)";
+  ctx.lineWidth = 1;
+  for (const db of [-12, -6, 6, 12]) {
+    ctx.beginPath(); ctx.moveTo(pad, yOf(db)); ctx.lineTo(W - pad, yOf(db)); ctx.stroke();
+  }
+  ctx.strokeStyle = "rgba(160,107,255,0.34)";
+  ctx.beginPath(); ctx.moveTo(pad, midY); ctx.lineTo(W - pad, midY); ctx.stroke();
+  ctx.fillStyle = "rgba(216,180,254,0.55)";
+  ctx.font = "10px monospace";
+  for (const f of [100, 1000, 10000]) {
+    const x = xOf(f);
+    ctx.fillText(f >= 1000 ? (f / 1000) + "k" : String(f), x - 6, H - 2);
+  }
+  // curve = sum of active filters (+ boost as flat offset)
+  const filters = activeEqFilters();
+  const boostDb = fxState.enabled ? Math.min(18, Math.max(0, fxState.boost || 0)) : 0;
+  ctx.strokeStyle = "#a875ff";
+  ctx.lineWidth = 2;
+  ctx.shadowColor = "rgba(160,107,255,0.5)";
+  ctx.shadowBlur = 6;
+  ctx.beginPath();
+  const steps = 140;
+  for (let i = 0; i <= steps; i++) {
+    const f = Math.pow(10, lo + (hi - lo) * (i / steps));
+    let db = boostDb;
+    for (const fl of filters) db += biquadDbAt(fl.type, fl.f0, fl.q, fl.g, f);
+    const x = xOf(f), y = yOf(Math.max(-18, Math.min(18, db)));
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  // band markers in nerd mode
+  if (nerdEq && fxState.enabled) {
+    for (let i = 0; i < EQ_BAND_HZ.length; i++) {
+      const x = xOf(EQ_BAND_HZ[i]);
+      ctx.fillStyle = (fxState.bands[i] || 0) !== 0 ? "#d8b4fe" : "rgba(216,180,254,0.4)";
+      ctx.beginPath(); ctx.arc(x, yOf(fxState.bands[i] || 0), 3, 0, 7); ctx.fill();
+    }
+  }
+}
+
 audio.addEventListener("play", () => { if (fxState.enabled || fxState.rg || fxState.viz) applyAudioFx(); });
 audio.addEventListener("pause", () => stopViz());
 

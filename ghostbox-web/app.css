@@ -3590,3 +3590,14 @@ button.danger { color: #ff7b9c; border-color: rgba(255,123,156,.45); }
 .tagbulk button.primary { background: var(--acc, #a06bff); border-color: var(--acc, #a06bff); color: #070709; font: 600 12px/1 ui-monospace, ui-monospace, monospace; letter-spacing: .04em; text-transform: uppercase; }
 .tagbulk button.primary:hover { background: var(--acc-hi, #b98bff); border-color: var(--acc-hi, #b98bff); }
 .tagbulk button.mini, .tagrow button.mini { text-transform: uppercase; letter-spacing: .04em; }
+
+/* Nerd EQ (10-band + response curve) */
+.fx-nerd { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.fx-nerd .mk-title { display: flex; align-items: center; gap: 8px; }
+.eq-curve { width: 100%; height: 110px; display: block; background: #07060b; border: 1px solid var(--acc-ring); border-radius: 8px; margin: 6px 0; }
+.fx-bands { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px 10px; }
+.fx-band { display: flex; flex-direction: column; gap: 2px; }
+.fx-band > span { font-size: 9px; color: var(--dim); letter-spacing: 0.4px; }
+.fx-band input[type="range"] { width: 100%; height: 16px; accent-color: var(--acc); }
+.fx-band output { font-size: 9px; color: var(--acc-hi); }
+.fx-nerd-foot { margin-top: 6px; font-size: 10px; color: var(--dim); }
