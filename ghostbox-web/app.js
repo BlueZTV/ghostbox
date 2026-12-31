@@ -972,13 +972,13 @@ function updateProgressUI() {
 
   $("#progfill").style.transform = `scaleX(${frac})`;
   const w = $("#progwrap").clientWidth || 0;
-  $("#progthumb").style.transform = `translate3d(${(frac * w - 6).toFixed(1)}px, -50%, 0)`;
+  const thm = $("#progthumb"); thm.style.transform = `translate3d(${(frac * w - (thm.offsetWidth || 12) / 2).toFixed(1)}px, -50%, 0)`;
   $("#tcur").textContent = fmt(t);
 
   if (npOpen) {
     $("#npProgFill").style.transform = `scaleX(${frac})`;
     const nw = $("#npProgWrap").clientWidth || 0;
-    $("#npProgThumb").style.transform = `translate3d(${(frac * nw - 8).toFixed(1)}px, -50%, 0)`;
+    const nth = $("#npProgThumb"); nth.style.transform = `translate3d(${(frac * nw - (nth.offsetWidth || 3) / 2).toFixed(1)}px, -50%, 0)`;
     $("#npCur").textContent = fmt(t);
     $("#npRem").textContent = "-" + fmt(Math.max(0, dur - t));
   }
@@ -1031,7 +1031,7 @@ function bindScrubber(wrapEl) {
     if (isNp) {
       $("#npProgFill").style.transform = `scaleX(${frac})`;
       const w = wrapEl.clientWidth || 0;
-      $("#npProgThumb").style.transform = `translate3d(${(frac * w - 8).toFixed(1)}px, -50%, 0)`;
+      const nth2 = $("#npProgThumb"); nth2.style.transform = `translate3d(${(frac * w - (nth2.offsetWidth || 3) / 2).toFixed(1)}px, -50%, 0)`;
       $("#npCur").textContent = fmt(t);
       $("#npRem").textContent = "-" + fmt(Math.max(0, dur - t));
     } else {
@@ -2260,7 +2260,18 @@ const EQ_PRESETS = {
 };
 let fxState = (() => {
   try {
-    const parsed = Object.assign({ enabled: false, rg: false, viz: false, preset: "flat", bass: 0, mid: 0, treble: 0, boost: 0 }, JSON.parse(localStorage.getItem("gbfx") || "{}"));
+    const parsed = Object.assign({ enabled: false, rg: false, viz: false, preset: "flat", bass: 0, mid: 0, treble: 0, boost: 0, user: { bass: 0, mid: 0, treble: 0 } }, JSON.parse(localStorage.getItem("gbfx") || "{}"));
+    // User EQ: always an object of numbers (old saved "custom" sliders become the user preset)
+    const u = parsed.user && typeof parsed.user === "object" ? parsed.user : {};
+    parsed.user = {
+      bass: Number.isFinite(u.bass) ? u.bass : 0,
+      mid: Number.isFinite(u.mid) ? u.mid : 0,
+      treble: Number.isFinite(u.treble) ? u.treble : 0
+    };
+    if (parsed.preset === "custom" || parsed.preset === "user") {
+      parsed.user = { bass: parsed.bass || 0, mid: parsed.mid || 0, treble: parsed.treble || 0 };
+      parsed.preset = "user";
+    }
     // Migrate legacy percentage boost (100..150) to dB (0..18)
     if (typeof parsed.boost === "number" && parsed.boost > 18) {
       const db = parsed.boost <= 100 ? 0 : 20 * Math.log10(parsed.boost / 100);
@@ -2270,7 +2281,7 @@ let fxState = (() => {
     parsed.boost = Math.min(18, Math.max(0, parsed.boost));
     return parsed;
   } catch (e) {
-    return { enabled: false, rg: false, viz: false, preset: "flat", bass: 0, mid: 0, treble: 0, boost: 0 };
+    return { enabled: false, rg: false, viz: false, preset: "flat", bass: 0, mid: 0, treble: 0, boost: 0, user: { bass: 0, mid: 0, treble: 0 } };
   }
 })();
 
@@ -2446,7 +2457,7 @@ $("#fxViz").onchange = e => { fxState.viz = e.target.checked; saveFxState(); syn
 $("#fxPresets").addEventListener("click", e => {
   const b = e.target.closest("[data-preset]");
   if (!b) return;
-  const p = EQ_PRESETS[b.dataset.preset];
+  const p = b.dataset.preset === "user" ? fxState.user : EQ_PRESETS[b.dataset.preset];
   if (!p) return;
   fxState.enabled = true;
   fxState.preset = b.dataset.preset;
@@ -2457,8 +2468,14 @@ $("#fxPresets").addEventListener("click", e => {
 for (const [id, key] of [["#eqBass", "bass"], ["#eqMid", "mid"], ["#eqTreble", "treble"], ["#eqBoost", "boost"]]) {
   $(id).addEventListener("input", e => {
     fxState.enabled = true;
-    fxState.preset = "custom";
     fxState[key] = parseFloat(e.target.value);
+    if (key === "boost") {
+      // Boost is a gain stage, not part of the EQ curve — keep the selected preset.
+    } else {
+      // Whatever the sliders are set to IS the User EQ; auto-saved on every move.
+      fxState.preset = "user";
+      fxState.user = { bass: fxState.bass, mid: fxState.mid, treble: fxState.treble };
+    }
     saveFxState();
     syncFxUi();
   });
@@ -2897,14 +2914,24 @@ function drawWaveform() {
     const barH = Math.max(3, amp * (H - 4));
     const y = (H - barH) / 2;
     const inLoop = hasLoop && f >= aFrac && f <= bFrac;
+    const barStart = i / n, barEnd = (i + 1) / n;
+    const x = i * (bw + gap);
+    const playedFrac = Math.min(Math.max((playFrac - barStart) / (barEnd - barStart), 0), 1);
     if (inLoop) {
-      ctx.fillStyle = f <= playFrac ? "#d8b4fe" : "rgba(196, 157, 255, 0.58)";
-    } else if (f <= playFrac) {
-      ctx.fillStyle = "#a875ff";
+      ctx.fillStyle = "rgba(196, 157, 255, 0.58)";
+      ctx.fillRect(x, y, bw, barH);
+      if (playedFrac > 0) {
+        ctx.fillStyle = "#d8b4fe";
+        ctx.fillRect(x, y, bw * playedFrac, barH);
+      }
     } else {
       ctx.fillStyle = "#2d2b3c";
+      ctx.fillRect(x, y, bw, barH);
+      if (playedFrac > 0) {
+        ctx.fillStyle = "#a875ff";
+        ctx.fillRect(x, y, bw * playedFrac, barH);
+      }
     }
-    ctx.fillRect(i * (bw + gap), y, bw, barH);
   }
 }
 

@@ -1,3 +1,8 @@
+# GhostBox 0.4.29
+
+- Now Playing waveform: the played (purple) part now splits the exact bar at the playhead and the white playhead is centred on the true fraction (it was offset ~8px left because the has-wave thumb is 3px wide, not 16px) — purple and playhead line up. Mini-player thumb also uses its real width.
+- Audio FX: new **User EQ** preset — dragging Bass/Mid/Treble auto-saves the curve into the User EQ slot (persisted, survives reload), and clicking User EQ recalls it. Preset "Late Night" renamed to "Night" to fit the sixth button. Service worker v35.
+
 # GhostBox 0.4.28
 
 - Back follows the usual player rule: past 5 s into the track it restarts the current track; pressed within the first 5 s it goes to the previous track. Service worker v33.
