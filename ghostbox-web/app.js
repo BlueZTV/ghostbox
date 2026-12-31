@@ -11,6 +11,7 @@ let selectMode = false, selectedIds = new Set(), batchPlMode = false;
 let samplesOpen = false;
 let sleepMode = "off"; // off | timer | eot
 let favSet = new Set();
+let ratings = new Map();
 let cur = null;
 // play navigation history (for the Back / previous-track button)
 let navHist = [], navPos = -1, navSuppress = false;
@@ -72,6 +73,10 @@ const ICON = {
   moon: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
   star: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.6l2.6 5.3 5.9.9-4.3 4.1 1 5.9-5.2-2.7-5.2 2.7 1-5.9L3.5 9.8l5.9-.9z"/></svg>',
   starOn: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 3.6l2.6 5.3 5.9.9-4.3 4.1 1 5.9-5.2-2.7-5.2 2.7 1-5.9L3.5 9.8l5.9-.9z"/></svg>',
+  thumbUp: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M7 10.5v9.5H4.8A.8.8 0 0 1 4 19.2v-7.9a.8.8 0 0 1 .8-.8H7zm0 0l3.6-6A1.9 1.9 0 0 1 14 5.3V9h4.9a1.5 1.5 0 0 1 1.5 1.8l-1.1 6.6a2 2 0 0 1-2 1.6H7"/></svg>',
+  thumbUpOn: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M7 10.5v9.5H4.8A.8.8 0 0 1 4 19.2v-7.9a.8.8 0 0 1 .8-.8H7zm0 0l3.6-6A1.9 1.9 0 0 1 14 5.3V9h4.9a1.5 1.5 0 0 1 1.5 1.8l-1.1 6.6a2 2 0 0 1-2 1.6H7z"/></svg>',
+  thumbDown: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M17 13.5V4h2.2a.8.8 0 0 1 .8.8v7.9a.8.8 0 0 1-.8.8H17zm0 0l-3.6 6A1.9 1.9 0 0 1 10 18.7V15H5.1a1.5 1.5 0 0 1-1.5-1.8l1.1-6.6a2 2 0 0 1 2-1.6H17"/></svg>',
+  thumbDownOn: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M17 13.5V4h2.2a.8.8 0 0 1 .8.8v7.9a.8.8 0 0 1-.8.8H17zm0 0l-3.6 6A1.9 1.9 0 0 1 10 18.7V15H5.1a1.5 1.5 0 0 1-1.5-1.8l1.1-6.6a2 2 0 0 1 2-1.6H17z"/></svg>',
   list: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>'
 };
 
@@ -222,6 +227,7 @@ async function boot() {
   }
 
   favSet = new Set(DATA.state.favs || []);
+  ratings = new Map(Object.entries(DATA.state.ratings || {}));
   pls = DATA.state.playlists || {};
   spls = DATA.state.smartplaylists || [];
   bookmarksMap = DATA.state.bookmarks || {};
@@ -1130,7 +1136,23 @@ function pickNext() {
   if (!list.length) return null;
   if (shuf && list.length > 1) {
     const others = list.filter(x => !cur || x.id !== cur.id);
-    if (!smartShuffle) return others[Math.floor(Math.random() * others.length)];
+    if (!smartShuffle && !djMode) return others[Math.floor(Math.random() * others.length)];
+    if (djMode && djModel) {
+      // DJ: weight by score, gently favour unplayed, never pick hard dislikes
+      const cand = others.filter(x => djScore(x.id) >= 0);
+      if (!cand.length) return others[Math.floor(Math.random() * others.length)];
+      const plays2 = (DATA.state && DATA.state.plays) || {};
+      let total2 = 0;
+      const w2 = cand.map(x => {
+        const s = Math.max(0.02, djScore(x.id));
+        const v = s * s * (0.6 + 0.8 / (1 + (Number(plays2[x.id]) || 0)));
+        total2 += v;
+        return v;
+      });
+      let r2 = Math.random() * total2;
+      for (let i = 0; i < cand.length; i++) { r2 -= w2[i]; if (r2 <= 0) return cand[i]; }
+      return cand[cand.length - 1];
+    }
     // smart shuffle: weight 1/(1+plays) so fresh tracks surface first
     const plays = (DATA.state && DATA.state.plays) || {};
     let total = 0;
@@ -1188,6 +1210,14 @@ function syncBtns() {
   $("#fav").innerHTML = isFav ? ICON.starOn : ICON.star;
   $("#npFav").classList.toggle("on", isFav);
   $("#npFav").innerHTML = isFav ? ICON.starOn : ICON.star;
+
+  if ($("#npThumbUp")) {
+    const rv = cur ? (ratings.get(cur.id) || 0) : 0;
+    $("#npThumbUp").classList.toggle("on", rv === 1);
+    $("#npThumbUp").innerHTML = rv === 1 ? ICON.thumbUpOn : ICON.thumbUp;
+    $("#npThumbDown").classList.toggle("on", rv === -1);
+    $("#npThumbDown").innerHTML = rv === -1 ? ICON.thumbDownOn : ICON.thumbDown;
+  }
 }
 
 $("#shufb").onclick = () => { shuf = !shuf; localStorage.setItem("gbshuf", shuf ? "1" : "0"); syncBtns(); };
@@ -3373,10 +3403,12 @@ async function saveTracksOffline(ids, quiet) {
         const c = await caches.open(OFFLINE_CACHE_NAME);
         await c.put(key, resp.clone());
         offlineIds.add(id);
+        try { offSizes[id] = (await resp.clone().blob()).size; } catch (e) {}
         ok++;
       }
     } catch (e) {}
   }
+  offSizeSave();
   localStorage.setItem("gboffline", JSON.stringify([...offlineIds]));
   buildFilters();
   render(true);
@@ -4362,7 +4394,7 @@ if ($("#offlineModeBtn")) $("#offlineModeBtn").onclick = () => {
     const url = typeof input === "string" ? input : (input && input.url) || "";
     const method = ((init && init.method) || (typeof input === "object" && input && input.method) || "GET").toUpperCase();
     const p = orig(input, init);
-    const mutating = method !== "GET" || /^\/api\/(fav\?|play\?|history\?id=)/.test(url);
+    const mutating = method !== "GET" || /^\/api\/(fav\?|play\?|history\?id=|rate\?)/.test(url);
     if (!mutating || url.startsWith("/api/telemetry")) return p;
     return p.catch(err => {
       const body = (init && typeof init.body === "string") ? init.body : null;
@@ -4496,3 +4528,259 @@ if ($("#autoFavBtn")) {
     if (autoOfflineFav) autoOfflineFavourites(false);
   };
 }
+
+// ============ Ratings, DJ mode, downloads manager, crypto ============
+
+async function rateTrack(id, v) {
+  if (v) ratings.set(id, v); else ratings.delete(id);
+  syncBtns();
+  telPush({ event: "rate", id, v: v || 0 });
+  try {
+    const r = await fetch(`/api/rate?id=${encodeURIComponent(id)}&v=${v}`);
+    if (!r.ok) throw new Error("http");
+  } catch (e) {
+    outboxPush(`/api/rate?id=${encodeURIComponent(id)}&v=${v}`, "GET", null, null);
+  }
+}
+if ($("#npThumbUp")) $("#npThumbUp").onclick = () => { if (cur) rateTrack(cur.id, (ratings.get(cur.id) || 0) === 1 ? 0 : 1); };
+if ($("#npThumbDown")) $("#npThumbDown").onclick = () => { if (cur) rateTrack(cur.id, (ratings.get(cur.id) || 0) === -1 ? 0 : -1); };
+
+// ---- DJ mode ----
+let djMode = (() => { try { return localStorage.getItem("gbdj") === "1"; } catch (e) { return false; } })();
+let djModel = (() => { try { return JSON.parse(localStorage.getItem("gbdjmodel") || "null"); } catch (e) { return null; } })();
+async function ensureDjModel() {
+  if (djModel && Date.now() - (djModel.fetched || 0) < 21600000) return djModel;
+  try {
+    const r = await fetch("/api/dj", { cache: "no-store" });
+    if (r.ok) {
+      const d = await r.json();
+      if (d.ok && d.model) {
+        d.model.fetched = Date.now();
+        djModel = d.model;
+        try { localStorage.setItem("gbdjmodel", JSON.stringify(d.model)); } catch (e) {}
+      }
+    }
+  } catch (e) {}
+  return djModel;
+}
+function djScore(id) {
+  if (!djModel || !djModel.tracks) return 0.5;
+  const t = djModel.tracks[id];
+  if (!t) return 0.5;
+  return Array.isArray(t) ? t[0] : 0.5;
+}
+function syncDjBtn() {
+  const b = $("#djBtn");
+  if (!b) return;
+  b.textContent = "DJ: " + (djMode ? "On" : "Off");
+  b.setAttribute("aria-pressed", djMode ? "true" : "false");
+}
+if ($("#djBtn")) {
+  syncDjBtn();
+  $("#djBtn").onclick = async () => {
+    djMode = !djMode;
+    try { localStorage.setItem("gbdj", djMode ? "1" : "0"); } catch (e) {}
+    syncDjBtn();
+    if (djMode) {
+      await ensureDjModel();
+      showToast("DJ: on — picks weighted by your listening");
+      runSmartDL();
+    } else showToast("DJ: off");
+  };
+}
+
+// ---- Offline downloads manager + smart downloads ----
+let offSizes = (() => { try { return JSON.parse(localStorage.getItem("gboffsizes") || "{}"); } catch (e) { return {}; } })();
+function offSizeSave() { try { localStorage.setItem("gboffsizes", JSON.stringify(offSizes)); } catch (e) {} }
+function fmtSize(n) {
+  if (!n || n < 0) return "0 KB";
+  if (n < 1024 * 1024) return Math.round(n / 1024) + " KB";
+  return (n / (1024 * 1024)).toFixed(1) + " MB";
+}
+function estTrackSize(x) { return offSizes[x.id] || Math.round((x.dur || 180) * 24 * 1024); }
+function openDlMgr() {
+  const d = $("#dlmgrDlg");
+  if (!d) return;
+  renderDlMgr();
+  if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", "");
+}
+function updateDlSummary() {
+  const items = DATA.items.filter(x => offlineIds.has(x.id));
+  let total = 0;
+  for (const x of items) total += offSizes[x.id] || estTrackSize(x);
+  const sum = $("#dlmgrSummary");
+  if (sum) sum.textContent = `${items.length} track(s) offline · ~${fmtSize(total)}`;
+}
+async function renderDlMgr() {
+  const list = $("#dlmgrList");
+  if (!list) return;
+  const items = DATA.items.filter(x => offlineIds.has(x.id));
+  updateDlSummary();
+  list.innerHTML = items.map(x =>
+    `<div class="dlmgr-row" data-id="${x.id}"><span class="t">${esc(x.title)}</span><span class="c">${esc(x.creator || "")}</span><span class="c" data-sz>${offSizes[x.id] ? fmtSize(offSizes[x.id]) : "~" + fmtSize(estTrackSize(x))}</span><button class="mini danger" data-rm type="button" aria-label="Remove offline copy">✕</button></div>`
+  ).join("") || '<span style="color:var(--mut);font-size:12px">Nothing saved offline yet</span>';
+  const missing = items.filter(x => !offSizes[x.id]).slice(0, 400);
+  if (missing.length && "caches" in window) {
+    try {
+      const c = await caches.open(OFFLINE_CACHE_NAME);
+      for (const x of missing) {
+        try {
+          const resp = await c.match("/audio?id=" + x.id);
+          if (resp) {
+            const b = await resp.clone().blob();
+            offSizes[x.id] = b.size;
+            const cell = list.querySelector(`.dlmgr-row[data-id="${CSS.escape(x.id)}"] [data-sz]`);
+            if (cell) cell.textContent = fmtSize(b.size);
+          }
+        } catch (e) {}
+      }
+      offSizeSave();
+      updateDlSummary();
+    } catch (e) {}
+  }
+}
+async function removeOfflineTrack(id) {
+  if ("caches" in window) {
+    try {
+      const c = await caches.open(OFFLINE_CACHE_NAME);
+      await c.delete("/audio?id=" + id);
+    } catch (e) {}
+  }
+  offlineIds.delete(id);
+  delete offSizes[id];
+  offSizeSave();
+  localStorage.setItem("gboffline", JSON.stringify([...offlineIds]));
+  buildFilters();
+  render(true);
+  syncOfflineBtn();
+  showToast("Removed offline copy");
+  renderDlMgr();
+}
+if ($("#dlmgrBtn")) $("#dlmgrBtn").onclick = () => openDlMgr();
+if ($("#dlmgrClose")) $("#dlmgrClose").onclick = () => $("#dlmgrDlg").close();
+if ($("#dlmgrClear")) $("#dlmgrClear").onclick = () => { clearAllOffline(); renderDlMgr(); };
+if ($("#dlmgrList")) $("#dlmgrList").addEventListener("click", e => {
+  const rm = e.target.closest("[data-rm]");
+  if (!rm) return;
+  const row = rm.closest(".dlmgr-row");
+  if (row && row.dataset.id) removeOfflineTrack(row.dataset.id);
+});
+
+let smartDL = (() => { try { return JSON.parse(localStorage.getItem("gbsmartdl") || "null"); } catch (e) { return null; } })() || { mode: "off", limit: 0 };
+let smartDLRunning = false;
+function syncSmartDLUI() {
+  if (!$("#smartMode")) return;
+  $("#smartMode").value = smartDL.mode;
+  $("#smartLimit").value = smartDL.limit || "";
+}
+if ($("#smartApply")) $("#smartApply").onclick = () => {
+  const mode = $("#smartMode").value;
+  const limit = Math.max(1, parseInt($("#smartLimit").value, 10) || 0);
+  smartDL = { mode, limit: mode === "off" ? 0 : limit };
+  try { localStorage.setItem("gbsmartdl", JSON.stringify(smartDL)); } catch (e) {}
+  showToast(mode === "off" ? "Smart downloads: off"
+    : mode === "count" ? `Smart downloads: keep ${limit} tracks` : `Smart downloads: ${limit} MB cap`);
+  if (mode !== "off") runSmartDL();
+};
+async function runSmartDL() {
+  if (smartDLRunning || !smartDL || smartDL.mode === "off" || !serverReachable || !DATA || !DATA.items || !DATA.items.length) return;
+  smartDLRunning = true;
+  try {
+    await ensureDjModel();
+    const items = DATA.items
+      .filter(x => !offlineIds.has(x.id) && djScore(x.id) >= 0 && (ratings.get(x.id) || 0) !== -1)
+      .sort((a, b) => djScore(b.id) - djScore(a.id));
+    let room = 0, budget = 0;
+    if (smartDL.mode === "count") room = smartDL.limit - offlineIds.size;
+    else {
+      let used = 0;
+      for (const x of DATA.items) if (offlineIds.has(x.id)) used += offSizes[x.id] || estTrackSize(x);
+      budget = smartDL.limit * 1024 * 1024 - used;
+    }
+    const picks = [];
+    for (const x of items) {
+      if (smartDL.mode === "count" && picks.length >= room) break;
+      if (smartDL.mode === "size") {
+        const sz = estTrackSize(x);
+        if (budget - sz < 0) continue;
+        budget -= sz;
+      }
+      picks.push(x.id);
+      if (picks.length >= 20) break; // batch cap per run
+    }
+    if (picks.length) {
+      const before = offlineIds.size;
+      await saveTracksOffline(picks, true);
+      const n = offlineIds.size - before;
+      if (n > 0) showToast(`Smart DL: saved ${n} track(s) offline`);
+    }
+  } catch (e) {} finally { smartDLRunning = false; }
+}
+
+// ---- Backup encryption + playlist portability ----
+async function gbAesKey(pass, salt, iter) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: iter, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+function gbB64(buf) {
+  let s = "";
+  const b = new Uint8Array(buf);
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function gbUnB64(s) {
+  const raw = atob(s);
+  const b = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) b[i] = raw.charCodeAt(i);
+  return b;
+}
+async function gbEncryptBackup(obj, pass) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await gbAesKey(pass, salt, 210000);
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  return { gbenc: 1, alg: "AES-GCM", kdf: "PBKDF2-SHA256", iter: 210000, salt: gbB64(salt), iv: gbB64(iv), ct: gbB64(ct) };
+}
+async function gbDecryptBackup(payload, pass) {
+  const key = await gbAesKey(pass, gbUnB64(payload.salt), payload.iter || 210000);
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: gbUnB64(payload.iv) }, key, gbUnB64(payload.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+function gbDownloadJSON(obj, name) {
+  const blob = new Blob([JSON.stringify(obj)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+if ($("#plExportBtn")) $("#plExportBtn").onclick = () => {
+  gbDownloadJSON({ gbplaylists: 1, playlists: pls, smartplaylists: spls }, "playlists.json");
+  showToast("Playlists exported");
+};
+if ($("#plImportBtn")) $("#plImportBtn").onclick = () => $("#plFile").click();
+if ($("#plFile")) $("#plFile").onchange = async e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const plsIn = data && typeof data === "object" ? (data.playlists || (data.gbplaylists ? {} : data)) : {};
+    const splIn = data && Array.isArray(data.smartplaylists) ? data.smartplaylists : [];
+    if (!Object.keys(plsIn).length && !splIn.length) { showToast("That file has no playlists"); return; }
+    if (Object.keys(plsIn).length) await plAction({ action: "import", playlists: plsIn });
+    if (splIn.length) await smartAction({ action: "import", smartplaylists: splIn });
+    invalidateList();
+    renderPlaylists();
+    render(true);
+    showToast(`Imported ${Object.keys(plsIn).length} playlist(s), ${splIn.length} smart`);
+  } catch (err) { showToast("Playlist import failed"); }
+};
+
+// arm boot extras after the script has fully evaluated (avoids TDZ ordering)
+setTimeout(() => { if (djMode) ensureDjModel(); syncSmartDLUI(); }, 0);
+setTimeout(runSmartDL, 45000);
+setInterval(runSmartDL, 1800000);
+setInterval(() => { if (djMode) ensureDjModel(); }, 21600000);

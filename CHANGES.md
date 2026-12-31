@@ -1,3 +1,13 @@
+# GhostBox 0.6.0
+
+- **Thumbs up / thumbs down** per track (`/api/rate`), stored in state and used by DJ picks; dislikes excluded.
+- **DJ mode** (Tools): server-side scoring model over local playback events (`/api/dj`), rebuilt lazily every 6 h: completion rate, skip rate, favourites, thumbs, recency, play-count fatigue and per-creator affinity. Shuffle weights by that score when enabled.
+- **Downloads manager** (Tools → Offline Downloads): every offline track with real cached size, per-track remove, totals, Clear All; plus **Smart Downloads** — keep-at-most N tracks or an MB cap, auto-saving top DJ picks offline in the background.
+- **PWA share target** (`/share`, background, no button): sharing a link from the phone sends it to the importer.
+- **Playlist portability**: export/import playlists and smart playlists as JSON.
+- **Privacy + encryption**: optional AES-256-GCM passphrase encryption for Backup/Restore exports (PBKDF2-SHA256, 210k iterations); security headers on every response (CSP, nosniff, no-referrer, DENY framing, permissions policy); SQLite file kept owner-only (0600); README Privacy section and SECURITY hardening notes.
+- Service worker v43.
+
 # GhostBox 0.5.2
 
 - Playlists: every playlist chip (and smart playlist chip) now has a small ↓ button that saves the whole playlist offline without opening it; smart playlists also get a "↓ Offline All" button in their header, like normal playlists. Service worker v42.

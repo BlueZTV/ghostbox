@@ -16,3 +16,7 @@ In scope examples: path traversal outside the library folder, SSRF or command in
 - Never expose the port directly to the internet. There is no rate limit and no login.
 - Mount the library read-only.
 - Keep backups of `GHOSTBOX_DATA_DIR`; the SQLite file is the only state.
+- The server sets the SQLite file owner-only (0600) on start; keep the data volume permissioned the same way.
+- Responses ship with `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, a restrictive `Content-Security-Policy` and a minimal `Permissions-Policy`.
+- Nothing in GhostBox phones home: no analytics, no third-party assets, no outbound requests except the imports you trigger yourself.
+- Optional backup encryption: exports can be sealed with AES-256-GCM (PBKDF2-SHA256, 210k iterations) from the Backup/Restore dialog; the passphrase never leaves the browser.

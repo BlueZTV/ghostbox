@@ -121,6 +121,36 @@
     <button id="backupExport" class="mini" type="button">↓ Export Backup (.json)</button>
     <button id="backupRestore" class="mini" type="button">↑ Restore Backup (.json)</button>
     <input id="backupFile" type="file" accept=".json,application/json" hidden>
+    <input id="backupPass" type="password" placeholder="Optional passphrase (encrypts backup)" autocomplete="off" class="bk-pass">
+    <button id="plExportBtn" class="mini" type="button">↓ Export Playlists (.json)</button>
+    <button id="plImportBtn" class="mini" type="button">↑ Import Playlists (.json)</button>
+    <input id="plFile" type="file" accept=".json,application/json" hidden>
+  </div>
+</dialog>
+
+
+<dialog id="dlmgrDlg" class="dlg history-dlg" aria-label="Offline Downloads">
+  <div class="hist-head">
+    <span class="hist-kicker">Offline Downloads</span>
+    <button id="dlmgrClose" class="mini" type="button">Close</button>
+  </div>
+  <div class="backup-body">
+    <p id="dlmgrSummary" class="backup-note">…</p>
+    <div id="dlmgrList" class="dlmgr-list"></div>
+    <div class="smartdl">
+      <span class="hist-kicker">Smart Downloads</span>
+      <div class="smartdl-row">
+        <select id="smartMode">
+          <option value="off">Off</option>
+          <option value="count">Keep at most (tracks)</option>
+          <option value="size">Size cap (MB)</option>
+        </select>
+        <input id="smartLimit" type="number" min="1" inputmode="numeric" placeholder="limit">
+        <button id="smartApply" class="mini acc" type="button">Apply</button>
+      </div>
+      <p class="backup-note">Auto-saves top DJ picks offline in the background until the limit is reached.</p>
+    </div>
+    <button id="dlmgrClear" class="mini danger" type="button">Clear All Offline</button>
   </div>
 </dialog>
 
@@ -133,6 +163,8 @@
   <button id="pfpBtn" type="button" role="menuitem" aria-pressed="false">Creator Icons: Off</button>
   <button id="offlineModeBtn" type="button" role="menuitem" aria-pressed="false">Offline Mode: Off</button>
   <button id="autoFavBtn" type="button" role="menuitem" aria-pressed="false">Auto-Offline Favourites: Off</button>
+  <button id="djBtn" type="button" role="menuitem" aria-pressed="false">DJ: Off</button>
+  <button id="dlmgrBtn" type="button" role="menuitem">Offline Downloads</button>
   <button id="nerdBtn" type="button" role="menuitem" aria-pressed="false">Nerd EQ: Off</button>
   <button id="smartBtn" type="button" role="menuitem" aria-pressed="true">Smart Shuffle: On</button>
   <button id="titleBtn" type="button" role="menuitem" aria-pressed="true">Title Shows Track: On</button>
@@ -256,6 +288,8 @@
     <!-- Clean 4-button Essentials Row -->
     <div class="np-essentials">
       <button id="npFav" class="pbtn" type="button" title="Favourite" aria-label="Favourite"></button>
+      <button id="npThumbUp" class="pbtn" type="button" title="Thumb up" aria-label="Thumb up"></button>
+      <button id="npThumbDown" class="pbtn" type="button" title="Thumb down" aria-label="Thumb down"></button>
       <button id="npSpeedQuick" class="pbtn txt" type="button" title="Playback speed">1×</button>
       <button id="npAbBtn" class="pbtn txt ab-btn" type="button" title="A–B loop" aria-label="A–B loop">A–B</button>
       <button id="npQueue" class="pbtn" type="button" title="Queue" aria-label="Queue"></button>

@@ -227,6 +227,7 @@ impl AppState {
         let loops: HashMap<String, Vec<Value>> = self.db.kv_get_or("loops", HashMap::new());
         let samples: Vec<Value> = self.db.kv_get_or("samples", Vec::new());
         let tags: HashMap<String, Vec<String>> = self.db.kv_get_or("tags", HashMap::new());
+        let ratings: HashMap<String, i64> = self.db.kv_get_or("ratings", HashMap::new());
         let fetch = self
             .fetch_status
             .read()
@@ -286,6 +287,7 @@ impl AppState {
                     "loops": loops,
                     "samples": samples,
                     "tags": tags,
+                    "ratings": ratings,
                 }
             }))
             .unwrap_or_else(|_| b"{}".to_vec())

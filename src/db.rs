@@ -18,6 +18,18 @@ impl Db {
             let _ = fs::create_dir_all(parent);
         }
         let conn = Connection::open(path)?;
+        // Defence in depth: the library DB holds private listening data — keep it
+        // owner-only even if it was created by a more permissive process.
+        #[cfg(unix)]
+        {
+            if let Ok(meta) = fs::metadata(path) {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = meta.permissions().mode() & 0o777;
+                if mode & 0o077 != 0 {
+                    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+                }
+            }
+        }
         conn.execute_batch(
             "
             PRAGMA journal_mode=WAL;

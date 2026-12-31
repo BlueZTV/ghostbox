@@ -100,6 +100,8 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/listen", get(api_listen).post(api_listen))
         .route("/api/fav", get(api_fav))
+        .route("/api/rate", get(api_rate))
+        .route("/api/dj", get(api_dj))
         .route("/api/history", get(api_history).post(api_history_post))
         .route("/api/backup", get(api_backup_get).post(api_backup_post))
         .route("/api/play", get(api_play))
@@ -120,6 +122,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/healthz", get(healthz))
         .merge(post_routes)
+        .layer(axum::middleware::from_fn(security_headers))
         .with_state(state)
 }
 
@@ -840,6 +843,256 @@ async fn api_fav(State(st): State<AppState>, Query(q): Query<FavQuery>) -> Respo
     json_no_cache(json!({"ok": true, "favs": favs}))
 }
 
+
+#[derive(Deserialize)]
+struct RateQuery {
+    id: Option<String>,
+    v: Option<String>,
+}
+
+/// Thumbs up / thumbs down per track: v=1 likes, v=-1 dislikes, v=0 clears.
+async fn api_rate(State(st): State<AppState>, Query(q): Query<RateQuery>) -> Response {
+    let id = q.id.unwrap_or_default();
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let v: i64 = match q.v.as_deref() {
+        Some("1") => 1,
+        Some("-1") => -1,
+        _ => 0,
+    };
+    let ratings: HashMap<String, i64> = st
+        .db
+        .kv_update("ratings", HashMap::<String, i64>::new(), |r| {
+            if v == 0 {
+                r.remove(&item.id);
+            } else {
+                r.insert(item.id.clone(), v);
+            }
+        });
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "v": v, "n": ratings.len()}))
+}
+
+/// Per-track "came to this" counter (increments by one per call).
+async fn api_came(State(st): State<AppState>, Query(q): Query<IdQuery>) -> Response {
+    let id = q.id.unwrap_or_default();
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let n = st
+        .db
+        .kv_update("came", HashMap::<String, i64>::new(), |m| {
+            let e = m.entry(item.id.clone()).or_insert(0);
+            *e = (*e + 1).min(10_000);
+        });
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "came": n}))
+}
+
+/// DJ model: score every track 0..1 from local playback telemetry (completion rate,
+/// skip rate, favourites, thumbs, recency) plus a per-creator affinity prior, and
+/// exclude disliked tracks (rating -1 => s = -1). Cached in kv "dj_model", rebuilt
+/// lazily when older than 6 h so the schedule is: every 6 hours of activity, or on
+/// demand by deleting the kv / bumping events.
+async fn api_dj(State(st): State<AppState>) -> Response {
+    let cached = st.db.kv_get_or::<serde_json::Value>("dj_model", serde_json::Value::Null);
+    let built = cached.get("built").and_then(|v| v.as_i64()).unwrap_or(0);
+    let now = unix_now_ms();
+    if !cached.is_null() && now - built < DJ_MODEL_TTL_MS {
+        return json_no_cache(json!({"ok": true, "model": cached}));
+    }
+    let model = build_dj_model(&st);
+    st.db.kv_set("dj_model", &model);
+    json_no_cache(json!({"ok": true, "model": model}))
+}
+
+const DJ_MODEL_TTL_MS: i64 = 6 * 3600 * 1000;
+
+#[derive(Clone, Default)]
+struct DjAgg {
+    attempts: i64,
+    completes: i64,
+    skips: i64,
+    last_ts: i64,
+}
+
+fn build_dj_model(st: &AppState) -> serde_json::Value {
+    use std::collections::HashSet;
+
+    let now_ms = unix_now_ms();
+    let mut agg: HashMap<String, DjAgg> = HashMap::new();
+    let events = st.db.recent_playback_events(20_000, None);
+    for ev in &events {
+        let Some(id) = ev.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
+            continue;
+        };
+        let a = agg.entry(id).or_default();
+        match ev.get("event").and_then(|v| v.as_str()).unwrap_or("") {
+            "start" => a.attempts += 1,
+            "ended" => a.completes += 1,
+            "stop" => {
+                let meta = ev.get("meta").cloned().unwrap_or(serde_json::Value::Null);
+                if meta.get("completed").and_then(|v| v.as_i64()).unwrap_or(0) == 1 {
+                    a.completes += 1;
+                }
+                if meta.get("skipped").and_then(|v| v.as_i64()).unwrap_or(0) == 1 {
+                    a.skips += 1;
+                }
+            }
+            _ => {}
+        }
+        let ts = ev.get("ts").and_then(|v| v.as_i64()).unwrap_or(0);
+        if ts > a.last_ts {
+            a.last_ts = ts;
+        }
+    }
+
+    let plays: HashMap<String, i64> = st.db.kv_get_or("plays", HashMap::new());
+    let favs: Vec<String> = st.db.kv_get_or("favs", Vec::new());
+    let favset: HashSet<&String> = favs.iter().collect();
+    let ratings: HashMap<String, i64> = st.db.kv_get_or("ratings", HashMap::new());
+    let came: HashMap<String, i64> = st.db.kv_get_or("came", HashMap::new());
+
+    // Union of everything with any signal (played, rated, faved, or counted).
+    let mut ids: HashSet<String> = HashSet::new();
+    ids.extend(agg.keys().cloned());
+    ids.extend(ratings.keys().cloned());
+    ids.extend(favs.iter().cloned());
+    ids.extend(came.keys().cloned());
+
+    // First pass: raw per-track signal in [-1, 1].
+    let mut signals: HashMap<String, f64> = HashMap::new();
+    for id in &ids {
+        let rating = ratings.get(id).copied().unwrap_or(0);
+        if rating == -1 {
+            signals.insert(id.clone(), -1.0); // hard dislike: excluded from DJ picks
+            continue;
+        }
+        let a = agg.get(id).cloned().unwrap_or_default();
+        let mut sig = 0.0f64;
+        if rating == 1 {
+            sig += 0.30;
+        }
+        if favset.contains(id) {
+            sig += 0.15;
+        }
+        if let Some(c) = came.get(id) {
+            if *c > 0 {
+                sig += (0.06 * ((*c as f64).ln_1p())).min(0.25);
+            }
+        }
+        if a.attempts >= 2 {
+            let cr = a.completes as f64 / a.attempts as f64;
+            sig += (cr - 0.5) * 0.5;
+            let sr = a.skips as f64 / a.attempts as f64;
+            sig -= sr * 0.30;
+        }
+        if a.last_ts > 0 {
+            let days = (now_ms as f64 - a.last_ts as f64) / 86_400_000.0;
+            sig += (days / 14.0).min(1.0) * 0.20; // novelty: unplayed-in-a-while rises
+            if days < 1.0 {
+                sig -= 0.15; // played today: mild fatigue
+            }
+        }
+        if let Some(p) = plays.get(id) {
+            if *p > 0 {
+                sig -= 0.05 * ((*p as f64).ln_1p()).min(2.0);
+            }
+        }
+        signals.insert(id.clone(), sig.clamp(-1.0, 1.0));
+    }
+
+    // Creator affinity from the scored tracks (dislikes excluded).
+    let mut per_creator: HashMap<String, (f64, i64)> = HashMap::new();
+    for (id, sig) in &signals {
+        if *sig <= -1.0 {
+            continue;
+        }
+        if let Some(item) = st.item_by_id(id) {
+            let e = per_creator
+                .entry(item.creator.clone())
+                .or_insert((0.0, 0));
+            e.0 += *sig;
+            e.1 += 1;
+        }
+    }
+    let mut creators = serde_json::Map::new();
+    for (name, (sum, n)) in per_creator {
+        if n > 0 {
+            let aff = (0.5 + (sum / n as f64) * 0.5).clamp(0.0, 1.0);
+            creators.insert(name, serde_json::json!((aff * 1000.0).round() / 1000.0));
+        }
+    }
+
+    // Final score: played tracks trust their own signal; sparse tracks lean on the
+    // creator prior so favourites of a liked creator surface without plays.
+    let mut tracks = serde_json::Map::new();
+    for id in &ids {
+        let sig = signals.get(id).copied().unwrap_or(0.0);
+        if sig <= -1.0 {
+            tracks.insert(id.clone(), serde_json::json!([-1, 0]));
+            continue;
+        }
+        let a = agg.get(id).cloned().unwrap_or_default();
+        let mut s = 0.5 + sig * 0.5;
+        if a.attempts < 2 {
+            let prior = st
+                .item_by_id(id)
+                .and_then(|item| creators.get(&item.creator))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.5);
+            s = (s + 0.4 * (prior - 0.5)).clamp(0.0, 1.0);
+        } else {
+            s = s.clamp(0.0, 1.0);
+        }
+        let w = a.attempts.clamp(0, 9);
+        tracks.insert(
+            id.clone(),
+            serde_json::json!([(s * 1000.0).round() / 1000.0, w]),
+        );
+    }
+
+    serde_json::json!({
+        "built": now_ms,
+        "n": events.len(),
+        "tracks": tracks,
+        "creators": creators,
+    })
+}
+
+async fn security_headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let mut resp = next.run(req).await;
+    let h = resp.headers_mut();
+    if !h.contains_key(header::X_CONTENT_TYPE_OPTIONS) {
+        h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    }
+    if !h.contains_key(header::REFERRER_POLICY) {
+        h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    }
+    if !h.contains_key(header::X_FRAME_OPTIONS) {
+        h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    }
+    if !h.contains_key(&header::HeaderName::from_static("permissions-policy")) {
+        h.insert(
+            header::HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=()"),
+        );
+    }
+    if !h.contains_key(&header::HeaderName::from_static("content-security-policy")) {
+        h.insert(
+            header::HeaderName::from_static("content-security-policy"),
+            HeaderValue::from_static(
+                "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; \
+                 style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; \
+                 connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; \
+                 frame-ancestors 'self'",
+            ),
+        );
+    }
+    resp
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct ListenEntry {
     hid: String,
@@ -1260,6 +1513,7 @@ struct PlaylistBody {
     action: Option<String>,
     name: Option<String>,
     id: Option<String>,
+    playlists: Option<HashMap<String, Vec<String>>>,
 }
 
 async fn api_playlist_post(
@@ -1270,6 +1524,7 @@ async fn api_playlist_post(
         action: None,
         name: None,
         id: None,
+        playlists: None,
     });
     let action = body.action.unwrap_or_default();
     let name: String = body
@@ -1302,6 +1557,17 @@ async fn api_playlist_post(
                     list.retain(|x| x != &idv);
                 }
             }
+            "import" => {
+                // Playlist portability: merge an exported playlists map (no deletes).
+                if let Some(map) = &body.playlists {
+                    for (n, ids) in map {
+                        pls.entry(n.clone()).or_default().extend(ids.iter().cloned());
+                        let list = pls.get_mut(n).unwrap();
+                        list.sort();
+                        list.dedup();
+                    }
+                }
+            }
             _ => {}
         },
     );
@@ -1314,6 +1580,7 @@ struct SmartPlaylistBody {
     action: Option<String>,
     name: Option<String>,
     rule: Option<Value>,
+    smartplaylists: Option<Vec<Value>>,
 }
 
 async fn api_smartplaylist_post(
@@ -1324,6 +1591,7 @@ async fn api_smartplaylist_post(
         action: None,
         name: None,
         rule: None,
+        smartplaylists: None,
     });
     let action = body.action.unwrap_or_default();
     let name: String = body
@@ -1343,6 +1611,18 @@ async fn api_smartplaylist_post(
             } else if (action == "create" || action == "update") && !name.is_empty() {
                 spl.retain(|s| s.get("name").and_then(|v| v.as_str()) != Some(name.as_str()));
                 spl.push(json!({"name": name, "rule": rule}));
+            } else if action == "import" {
+                // Smart-playlist portability: merge by name, incoming wins.
+                if let Some(list) = &body.smartplaylists {
+                    for sp in list {
+                        let n = sp.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+                        if n.is_empty() {
+                            continue;
+                        }
+                        spl.retain(|s| s.get("name").and_then(|v| v.as_str()) != Some(n));
+                        spl.push(sp.clone());
+                    }
+                }
             }
         });
     st.bump_revision();

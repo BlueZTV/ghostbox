@@ -37,6 +37,11 @@ Running this with an AI agent? [AGENTS.md](AGENTS.md) has a step-by-step install
 - **Playlists.** Manual playlists and rule-based smart playlists (creator, category, duration, favourites, never played, limit). Drag to reorder the queue, `+ Queue` and `+ Playlist` on every card, multi-select batch actions.
 - **Continue Listening rail, Recently Played, listening stats, Most Played, play counts.**
 - **Roulette.** Play a random track from everything or from the current filter.
+- **Thumbs up / thumbs down.** Rate any track from Now Playing; dislikes are excluded from DJ picks.
+- **DJ mode.** A server-side model, rebuilt from local playback events every six hours, scores every track (completion rate, skips, favourites, thumbs, how long since you last played it) plus a per-creator affinity, and shuffle picks weight by that score. It all stays local.
+- **Smart downloads.** Set a track count or a size cap and the app auto-saves its top DJ picks offline in the background until the limit is reached. A downloads manager shows every offline copy with its real size and removes them one by one.
+- **Playlists in and out.** Export or import playlists and smart-playlist rules as JSON.
+- **PWA share target.** Share a link from your phone and the importer picks it up in the background - no button, no prompt.
 - **Keyboard and mobile.** Ctrl+K command palette, `/` for search, space for play/pause, n and p for next and previous, f for favourite. Phones get a compact layout with numbered filter groups and a Tools menu.
 
 ### Playback
@@ -185,6 +190,17 @@ Register it in any MCP client (Claude Desktop, Hermes, opencode, ...), pointing 
 Environment: `GHOSTBOX_URL` is the server base URL (default `http://127.0.0.1:8420`). `GHOSTBOX_TOKEN` is sent as a Bearer token when the server sits behind an authenticating proxy or Cloudflare Access service token.
 
 Try: *"How big is my library? Add this creator: https://www.youtube.com/@channel"* or *"Search for episode 12 and add it to the Podcasts playlist."* Point `GHOSTBOX_URL` at any running GhostBox server.
+
+## Privacy
+
+GhostBox is built to keep everything on your own machine:
+
+- **No telemetry leaves the server.** Play counts, listening history, playback events, progress, favourites and ratings are stored only in the local SQLite database. There is no analytics, no crash reporting, no third-party request of any kind from the app or the server.
+- **No accounts, no tracking.** No cookies, no identifiers, no fingerprinting. The app is a static page plus your own audio files.
+- **Transport encryption** comes from whatever you put in front of it (Cloudflare Tunnel with Access, Tailscale, or an authenticating reverse proxy). Responses carry `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and a locked-down Content-Security-Policy.
+- **State at rest**: the SQLite database and the library directory are regular files on your disk; the server keeps the database file owner-only (0600). For full at-rest protection use your OS's disk or home-directory encryption.
+- **Encrypted backups (optional)**: the Backup/Restore dialog can encrypt the export with AES-256-GCM using a passphrase you choose (PBKDF2-SHA256, 210k iterations). The passphrase never leaves your device.
+- **Offline mode stays local**: offline copies are cached in your browser only, and offline changes queue on-device until the server is reachable again.
 
 ## Security
 

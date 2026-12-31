@@ -50,6 +50,25 @@ async function serveOfflineAudio(req, url) {
 
 self.addEventListener("fetch", e => {
   const u = new URL(e.request.url);
+  // PWA share target (background): shared links are imported straight to the server.
+  if (e.request.method === "POST" && u.pathname === "/share") {
+    e.respondWith((async () => {
+      try {
+        const form = await e.request.formData();
+        const pick = [form.get("url"), form.get("text"), form.get("title")]
+          .find(v => v && /^https?:\/\//i.test(String(v)));
+        if (pick) {
+          await fetch("/api/fetch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: String(pick) })
+          });
+        }
+      } catch (err) {}
+      return Response.redirect("/?shared=1", 303);
+    })());
+    return;
+  }
   if (e.request.method !== "GET") return;
   if (u.pathname === "/audio" && u.searchParams.get("id") && !u.searchParams.get("dl")) {
     e.respondWith(
