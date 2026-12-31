@@ -1,3 +1,9 @@
+# GhostBox 0.6.1
+
+- DJ model: favourites now weigh as much as an explicit thumbs-up, and a creator whose tracks you favourite often gets a small affinity boost. Client DJ weighting also lifts favourited picks slightly.
+- Now Playing utility row reworked to a single even row that fits favourites, thumbs up/down, speed, A-B, queue (and the extra counter in builds that have one); "Came ×N" label kept to one line.
+- Cache-busting asset query strings (`app.js?v=44`, `app.css?v=45`) so phones pick up new builds on the first reload; service worker v45.
+
 # GhostBox 0.6.0
 
 - **Thumbs up / thumbs down** per track (`/api/rate`), stored in state and used by DJ picks; dislikes excluded.

@@ -2111,14 +2111,17 @@ body.has-player .batch-bar { bottom: 108px; }
 
 /* Now Playing clean primary stage + collapsed More Controls bar */
 .np-essentials {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
   width: 100%;
 }
 .np-essentials .pbtn {
+  flex: 1 1 0;
+  min-width: 46px;
   height: 40px;
-  width: 100%;
 }
 .np-drawer {
   width: 100%;
@@ -3665,3 +3668,6 @@ body.offline-mode #newbar, body.offline-mode #resumebar { opacity: 0.5; }
 .smartdl-row { display: flex; gap: 6px; }
 .smartdl-row select, .smartdl-row input { flex: 1; min-width: 0; }
 .bk-pass { width: 100%; margin: 6px 0; }
+
+/* keep the "Came ×N" label on one line in the essentials row */
+.np-essentials #npCame { font-size: 10px; letter-spacing: 0; white-space: nowrap; }

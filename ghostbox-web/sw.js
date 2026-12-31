@@ -1,7 +1,7 @@
 // GhostBox service worker v11: network-first shell + offline audio cache (ghostbox-offline-v1) with HTTP 206 Range support.
 const CACHE = "ghostbox-shell-v42";
 const OFFLINE_CACHE = "ghostbox-offline-v1";
-const SHELL = ["/", "/app.js", "/app.css", "/placeholder.svg", "/manifest.webmanifest", "/icon-192.png?v=2"];
+const SHELL = ["/", "/app.js?v=44", "/app.css?v=45", "/placeholder.svg", "/manifest.webmanifest", "/icon-192.png?v=2"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

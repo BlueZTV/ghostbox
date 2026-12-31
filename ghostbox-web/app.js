@@ -1145,7 +1145,8 @@ function pickNext() {
       let total2 = 0;
       const w2 = cand.map(x => {
         const s = Math.max(0.02, djScore(x.id));
-        const v = s * s * (0.6 + 0.8 / (1 + (Number(plays2[x.id]) || 0)));
+        const favB = favSet.has(x.id) ? 1.25 : 1; // favourites lift a pick a bit further
+        const v = s * s * favB * (0.6 + 0.8 / (1 + (Number(plays2[x.id]) || 0)));
         total2 += v;
         return v;
       });

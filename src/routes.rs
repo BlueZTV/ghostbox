@@ -974,7 +974,7 @@ fn build_dj_model(st: &AppState) -> serde_json::Value {
             sig += 0.30;
         }
         if favset.contains(id) {
-            sig += 0.15;
+            sig += 0.30; // favourites weigh as much as an explicit thumbs-up
         }
         if let Some(c) = came.get(id) {
             if *c > 0 {
@@ -1014,10 +1014,29 @@ fn build_dj_model(st: &AppState) -> serde_json::Value {
             e.1 += 1;
         }
     }
+    // Per-creator favourite ratio across everything they have with a score entry:
+    // a creator whose tracks you favourite often gets a small prior boost.
+    let mut fav_ratio: HashMap<String, (i64, i64)> = HashMap::new();
+    for id in &ids {
+        if let Some(item) = st.item_by_id(id) {
+            let e = fav_ratio.entry(item.creator.clone()).or_insert((0, 0));
+            e.1 += 1;
+            if favset.contains(id) {
+                e.0 += 1;
+            }
+        }
+    }
     let mut creators = serde_json::Map::new();
     for (name, (sum, n)) in per_creator {
         if n > 0 {
-            let aff = (0.5 + (sum / n as f64) * 0.5).clamp(0.0, 1.0);
+            let mut aff = 0.5 + (sum / n as f64) * 0.5;
+            if let Some((f, total)) = fav_ratio.get(&name) {
+                if *total > 0 {
+                    let ratio = *f as f64 / *total as f64;
+                    aff += 0.20 * (ratio - 0.5);
+                }
+            }
+            let aff = aff.clamp(0.0, 1.0);
             creators.insert(name, serde_json::json!((aff * 1000.0).round() / 1000.0));
         }
     }
