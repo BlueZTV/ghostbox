@@ -4255,6 +4255,9 @@ document.querySelectorAll("dialog").forEach(dlg => {
 
 // ================= Offline mode, outbox + playback telemetry =================
 let serverReachable = true;
+// The offline notice appears once per disconnect, never on every queued request;
+// it re-arms only after a real reconnect actually flushed the outbox.
+let offlineNoticeShown = false;
 let offlineForced = (() => { try { return localStorage.getItem("gbofflinemode") === "1"; } catch (e) { return false; } })();
 let offlineMode = offlineForced;
 const GB_OUTBOX_KEY = "gboutbox";
@@ -4282,7 +4285,10 @@ async function outboxFlush() {
     } catch (e) { rest.push(it); }
   }
   outboxSave(rest);
-  if (done > 0) showToast(`Synced ${done} offline change(s)`);
+  if (done > 0) {
+    offlineNoticeShown = false; // genuinely reconnected: arm the notice again
+    showToast(`Synced ${done} offline change(s)`);
+  }
 }
 function refreshOfflineMode(silent) {
   const next = offlineForced || !serverReachable;
@@ -4346,7 +4352,10 @@ if ($("#offlineModeBtn")) $("#offlineModeBtn").onclick = () => {
       if (init && init.headers && typeof init.headers === "object" && !(init.headers instanceof Headers)) ct = init.headers["Content-Type"] || null;
       outboxPush(url, method, body, ct);
       if (serverReachable) { serverReachable = false; refreshOfflineMode(true); }
-      showToast("Offline — changes will sync when reconnected");
+      if (!offlineNoticeShown) {
+        offlineNoticeShown = true;
+        showToast("Offline — changes will sync when reconnected");
+      }
       throw err;
     });
   };

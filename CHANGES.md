@@ -1,3 +1,7 @@
+# GhostBox 0.5.1
+
+- Offline notice fix: the "Offline — changes will sync when reconnected" toast now appears once per disconnect instead of on every queued request, and re-arms only after a real reconnect flushes the outbox. Service worker v41.
+
 # GhostBox 0.5.0
 
 - **Offline mode**: when the server is unreachable (or via Tools → Offline Mode toggle) the app boots from a cached library snapshot and shows only tracks saved offline, exactly as before otherwise. Mutating actions made offline (progress, play counts, history, favourites, listen time, playlists/tags changes) are kept in an outbox (localStorage) and replayed automatically when the server comes back; the app re-checks `/healthz` every 20s and while offline keeps the current cached audio playable via the service worker.
