@@ -506,8 +506,9 @@ function render(reset) {
       showToast(`Deleted playlist "${delName}"`);
     };
   } else if (spView) {
-    $("#plviewinfo").innerHTML = `— <b>Smart: ${esc(spView)}</b> (${list.length}) <button id="spplay" class="mini" type="button">▶ Play All</button> <button id="spdelete" class="mini danger" type="button">Delete</button>`;
+    $("#plviewinfo").innerHTML = `— <b>Smart: ${esc(spView)}</b> (${list.length}) <button id="spplay" class="mini" type="button">▶ Play All</button> <button id="spoffline" class="mini" type="button">↓ Offline All</button> <button id="spdelete" class="mini danger" type="button">Delete</button>`;
     $("#spplay").onclick = () => playAll(list);
+    $("#spoffline").onclick = () => saveTracksOffline(list.map(x => x.id));
     $("#spdelete").onclick = async () => {
       const delName = spView;
       await smartAction({ action: "delete", name: delName });
@@ -1399,6 +1400,7 @@ $("#fav").onclick = async () => {
   showToast(on ? "Added to Favourites" : "Removed from Favourites");
 
   telPush({ event: "fav", id: target.id, on: on ? 1 : 0 });
+  if (on && autoOfflineFav && !offlineIds.has(target.id)) saveTracksOffline([target.id], true);
   try {
     const fr = await fetch(`/api/fav?id=${target.id}&on=${on ? 1 : 0}`);
     if (!fr.ok) throw new Error("HTTP " + fr.status);
@@ -1457,15 +1459,31 @@ function renderPlaylists() {
   const el = $("#plchips");
   const names = Object.keys(pls);
   let html = names.map(n =>
-    `<button type="button" class="chip plchip ${plView === n ? "on" : ""}" data-pl="${esc(n)}">${esc(n)} (${(pls[n] || []).length})</button>`
+    `<button type="button" class="chip plchip ${plView === n ? "on" : ""}" data-pl="${esc(n)}">${esc(n)} (${(pls[n] || []).length})</button><button type="button" class="chip pldl" data-pldl="${esc(n)}" title="Save playlist offline" aria-label="Save playlist ${esc(n)} offline">↓</button>`
   ).join("");
   html += spls.map(s =>
-    `<button type="button" class="chip plchip spchip ${spView === s.name ? "on" : ""}" data-sp="${esc(s.name)}">Smart: ${esc(s.name)} (${smartList(s.name).length})</button>`
+    `<button type="button" class="chip plchip spchip ${spView === s.name ? "on" : ""}" data-sp="${esc(s.name)}">Smart: ${esc(s.name)} (${smartList(s.name).length})</button><button type="button" class="chip pldl" data-spldl="${esc(s.name)}" title="Save smart playlist offline" aria-label="Save smart playlist ${esc(s.name)} offline">↓</button>`
   ).join("");
   el.innerHTML = html || '<span style="color:var(--mut);font-size:12px">None yet</span>';
 }
 
 $("#plchips").addEventListener("click", e => {
+  const pdl = e.target.closest("[data-pldl]");
+  if (pdl) {
+    const n = pdl.dataset.pldl;
+    const ids = (pls[n] || []).slice();
+    if (!ids.length) { showToast(`"${n}" is empty`); return; }
+    saveTracksOffline(ids);
+    return;
+  }
+  const spdl = e.target.closest("[data-spldl]");
+  if (spdl) {
+    const n = spdl.dataset.spldl;
+    const ids = smartList(n).map(x => x.id);
+    if (!ids.length) { showToast(`"${n}" is empty`); return; }
+    saveTracksOffline(ids);
+    return;
+  }
   const pl = e.target.closest("[data-pl]");
   if (pl) {
     plView = (plView === pl.dataset.pl) ? null : pl.dataset.pl;
@@ -3342,10 +3360,10 @@ function closeDlMenu() {
   dlMenuId = null; dlMenuBtn = null;
 }
 
-async function saveTracksOffline(ids) {
+async function saveTracksOffline(ids, quiet) {
   const todo = ids.filter(id => !offlineIds.has(id));
-  if (!todo.length) { showToast("All tracks already saved offline"); return; }
-  showToast(`Saving ${todo.length} track(s) offline…`);
+  if (!todo.length) { if (!quiet) showToast("All tracks already saved offline"); return; }
+  if (!quiet) showToast(`Saving ${todo.length} track(s) offline…`);
   let ok = 0;
   for (const id of todo) {
     const key = "/audio?id=" + encodeURIComponent(id);
@@ -3363,7 +3381,7 @@ async function saveTracksOffline(ids) {
   buildFilters();
   render(true);
   syncOfflineBtn();
-  showToast(`Saved ${ok} track(s) offline`);
+  if (ok || !quiet) showToast(quiet ? `Auto-saved ${ok} favourite(s) offline` : `Saved ${ok} track(s) offline`);
 }
 
 async function clearAllOffline() {
@@ -4454,3 +4472,27 @@ function setArtImmediate(imgEl, id, small, onFail) {
   pre.src = url;
 }
 self.refreshOfflineMode = refreshOfflineMode;
+
+// ---- Auto-offline favourites + playlist offline chips -----------------------
+let autoOfflineFav = (() => { try { return localStorage.getItem("gbautofav") === "1"; } catch (e) { return false; } })();
+function syncAutoFavBtn() {
+  const b = $("#autoFavBtn");
+  if (!b) return;
+  b.textContent = "Auto-Offline Favourites: " + (autoOfflineFav ? "On" : "Off");
+  b.setAttribute("aria-pressed", autoOfflineFav ? "true" : "false");
+}
+async function autoOfflineFavourites(quiet) {
+  if (!autoOfflineFav || !favSet.size) return;
+  const missing = [...favSet].filter(id => !offlineIds.has(id));
+  if (missing.length) await saveTracksOffline(missing, quiet);
+}
+if ($("#autoFavBtn")) {
+  syncAutoFavBtn();
+  $("#autoFavBtn").onclick = () => {
+    autoOfflineFav = !autoOfflineFav;
+    try { localStorage.setItem("gbautofav", autoOfflineFav ? "1" : "0"); } catch (e) {}
+    syncAutoFavBtn();
+    showToast(autoOfflineFav ? "Auto-offline favourites: on" : "Auto-offline favourites: off");
+    if (autoOfflineFav) autoOfflineFavourites(false);
+  };
+}

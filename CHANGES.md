@@ -1,3 +1,8 @@
+# GhostBox 0.5.2
+
+- Playlists: every playlist chip (and smart playlist chip) now has a small ↓ button that saves the whole playlist offline without opening it; smart playlists also get a "↓ Offline All" button in their header, like normal playlists. Service worker v42.
+- New Tools setting **Auto-Offline Favourites**: when on, any track you favourite is saved offline automatically (and turning it on immediately saves your existing favourites). Per device (`gbautofav`).
+
 # GhostBox 0.5.1
 
 - Offline notice fix: the "Offline — changes will sync when reconnected" toast now appears once per disconnect instead of on every queued request, and re-arms only after a real reconnect flushes the outbox. Service worker v41.
