@@ -1,3 +1,7 @@
+# GhostBox 0.4.25
+
+- Roulette / Play All Shown row now sits below the filter toolbar and playlists row, directly above the library grid (was at the very top under the header). Service worker v31.
+
 # GhostBox 0.4.24
 
 - Moved the Roulette / Play All Shown row to the top of the page (directly under the header) so it is always visible without scrolling past the grid. Service worker v30.
