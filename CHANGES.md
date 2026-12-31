@@ -1,3 +1,7 @@
+# GhostBox 0.4.24
+
+- Moved the Roulette / Play All Shown row to the top of the page (directly under the header) so it is always visible without scrolling past the grid. Service worker v30.
+
 # GhostBox 0.4.23
 
 - Backend efficiency: index brotli at quality 2 (rebuild ~25 ms instead of ~47 ms for +2.6% bytes); card-size thumbnails are pre-generated when cover art is extracted (first scroll no longer spawns an ffmpeg resize per cover, with a fast path that skips the blocking task when the small file exists); creator profile pictures are read asynchronously instead of blocking a runtime worker.
