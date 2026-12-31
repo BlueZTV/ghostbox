@@ -54,6 +54,19 @@ impl Db {
               mtime INTEGER NOT NULL,
               bins TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS playback_events(
+              seq INTEGER PRIMARY KEY AUTOINCREMENT,
+              ts INTEGER NOT NULL,
+              client TEXT,
+              id TEXT,
+              event TEXT NOT NULL,
+              pos REAL,
+              dur REAL,
+              listened REAL,
+              meta TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_pe_ts ON playback_events(ts);
+            CREATE INDEX IF NOT EXISTS idx_pe_id ON playback_events(id);
             ",
         )?;
         let _ = conn.execute("ALTER TABLE files ADD COLUMN rg_gain REAL", []);
@@ -81,6 +94,86 @@ impl Db {
         self.with_conn(|conn| {
             let _ = conn.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);");
         });
+    }
+
+    /// Store a batch of client playback telemetry events (one row each).
+    pub fn insert_playback_events(&self, events: &[Value]) -> usize {
+        let mut n = 0usize;
+        self.with_conn(|conn| {
+            let Ok(tx) = conn.transaction() else {
+                return;
+            };
+            if let Ok(mut stmt) = tx.prepare(
+                "INSERT INTO playback_events(ts,client,id,event,pos,dur,listened,meta)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            ) {
+                for ev in events {
+                    let ts = ev.get("ts").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let client = ev.get("cid").and_then(|v| v.as_str());
+                    let id = ev.get("id").and_then(|v| v.as_str());
+                    let event = ev.get("event").and_then(|v| v.as_str()).unwrap_or("");
+                    let pos = ev.get("pos").and_then(|v| v.as_f64());
+                    let dur = ev.get("dur").and_then(|v| v.as_f64());
+                    let listened = ev.get("listened").and_then(|v| v.as_f64());
+                    let mut meta_map = ev.as_object().cloned().unwrap_or_default();
+                    for k in ["ts", "cid", "id", "event", "pos", "dur", "listened"] {
+                        meta_map.remove(k);
+                    }
+                    let meta = serde_json::to_string(&Value::Object(meta_map)).unwrap_or_default();
+                    if stmt
+                        .execute(params![ts, client, id, event, pos, dur, listened, meta])
+                        .is_ok()
+                    {
+                        n += 1;
+                    }
+                }
+            }
+            let _ = tx.commit();
+        });
+        n
+    }
+
+    /// Most recent telemetry events (newest first), optionally for one track.
+    pub fn recent_playback_events(&self, limit: i64, id: Option<&str>) -> Vec<Value> {
+        self.with_conn(|conn| {
+            let mut out = Vec::new();
+            let sql = match id {
+                Some(_) => "SELECT seq,ts,client,id,event,pos,dur,listened,meta FROM playback_events WHERE id=?1 ORDER BY seq DESC LIMIT ?2",
+                None => "SELECT seq,ts,client,id,event,pos,dur,listened,meta FROM playback_events ORDER BY seq DESC LIMIT ?1",
+            };
+            let Ok(mut stmt) = conn.prepare(sql) else {
+                return out;
+            };
+            let map_row = |r: &rusqlite::Row| -> rusqlite::Result<Value> {
+                let meta: Option<String> = r.get(8)?;
+                let meta_v: Value = meta
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or(Value::Null);
+                let mut o = serde_json::Map::new();
+                o.insert("seq".into(), serde_json::json!(r.get::<_, i64>(0)?));
+                o.insert("ts".into(), serde_json::json!(r.get::<_, i64>(1)?));
+                o.insert("client".into(), serde_json::json!(r.get::<_, Option<String>>(2)?));
+                o.insert("id".into(), serde_json::json!(r.get::<_, Option<String>>(3)?));
+                o.insert("event".into(), serde_json::json!(r.get::<_, String>(4)?));
+                o.insert("pos".into(), serde_json::json!(r.get::<_, Option<f64>>(5)?));
+                o.insert("dur".into(), serde_json::json!(r.get::<_, Option<f64>>(6)?));
+                o.insert("listened".into(), serde_json::json!(r.get::<_, Option<f64>>(7)?));
+                o.insert("meta".into(), meta_v);
+                Ok(Value::Object(o))
+            };
+            let rows = match id {
+                Some(idv) => stmt
+                    .query_map(params![idv, limit], map_row)
+                    .map(|it| it.filter_map(|r| r.ok()).collect::<Vec<_>>()),
+                None => stmt
+                    .query_map(params![limit], map_row)
+                    .map(|it| it.filter_map(|r| r.ok()).collect::<Vec<_>>()),
+            };
+            if let Ok(v) = rows {
+                out = v;
+            }
+            out
+        })
     }
 
     pub fn kv_get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {

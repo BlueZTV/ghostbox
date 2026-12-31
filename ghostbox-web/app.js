@@ -194,9 +194,18 @@ async function boot() {
         return o;
       });
     }
+    try { localStorage.setItem(GB_LIB_CACHE, JSON.stringify({ items: DATA.items, state: DATA.state || {}, fetch: DATA.fetch || null })); } catch (e3) {}
   } catch (e) {
-    $("#grid").innerHTML = '<div class="empty-state">Failed to load library index — refresh to retry.</div>';
-    return;
+    let snap = null;
+    try { snap = JSON.parse(localStorage.getItem(GB_LIB_CACHE) || "null"); } catch (e2) {}
+    if (snap && Array.isArray(snap.items) && snap.items.length) {
+      DATA = snap;
+      DATA.state = DATA.state || {};
+      serverReachable = false;
+    } else {
+      $("#grid").innerHTML = '<div class="empty-state">Failed to load library index — refresh to retry.</div>';
+      return;
+    }
   }
 
   DATA.state = DATA.state || {};
@@ -242,6 +251,7 @@ async function boot() {
   syncBtns();
   checkNew();
   fetchProgress();
+  refreshOfflineMode(true);
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 
@@ -361,7 +371,7 @@ function smartList(name) {
 
 function currentList() {
   const s = ($("#sort") && $("#sort").value) || "default";
-  const key = `${plView||""}|${spView||""}|${fCreator}|${fCat}|${fTag}|${fFav?1:0}|${fUnplayed?1:0}|${fOffline?1:0}|${q}|${s}`;
+  const key = `${plView||""}|${spView||""}|${fCreator}|${fCat}|${fTag}|${fFav?1:0}|${fUnplayed?1:0}|${fOffline?1:0}|${q}|${s}|${offlineMode?1:0}`;
   if (cachedList && cachedListKey === key) return cachedList;
 
   let list;
@@ -399,6 +409,7 @@ function currentList() {
       list.sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 999999) - (rank.has(b.id) ? rank.get(b.id) : 999999));
     }
   }
+  if (offlineMode) list = list.filter(x => offlineIds.has(x.id));
   cachedList = list;
   cachedListKey = key;
   return list;
@@ -850,8 +861,7 @@ function syncNowPlayingMeta() {
     wrap.classList.add("no-img");
   } else {
     wrap.classList.remove("no-img");
-    img.onerror = () => wrap.classList.add("no-img");
-    img.src = artUrl(cur.id);
+    setArtImmediate(img, cur.id, false, () => wrap.classList.add("no-img"));
   }
   syncBtns();
   if (typeof renderNpMarkers === "function") renderNpMarkers();
@@ -906,6 +916,7 @@ $("#npSpeeds").addEventListener("click", e => {
 function play(x, pos) {
   if (fadeIv) { clearInterval(fadeIv); fadeIv = null; audio.volume = 1; }
   const prevId = cur ? cur.id : null;
+  if (prevId && x && prevId !== x.id) telFinalize(prevId, audio.currentTime);
   cur = x;
   if (!navSuppress) {
     navHist = navHist.slice(0, navPos + 1);
@@ -922,11 +933,10 @@ function play(x, pos) {
 
   audio.src = `/audio?id=${x.id}`;
   audio.playbackRate = rate;
-  const artEl = $("#art");
-  artEl.onerror = () => { artEl.onerror = null; artEl.src = "/placeholder.svg"; };
-  artEl.src = artUrl(x.id);
+  setArtImmediate($("#art"), x.id, false, () => { const a = $("#art"); if (a) a.src = "/placeholder.svg"; });
 
   updateMediaSession(x);
+  telStart(x);
 
   $("#ptitle").textContent = x.title;
   $("#psub").textContent = `${x.creator} · ${x.cat}`;
@@ -1145,7 +1155,7 @@ function onEnded() {
   if (nxt) play(nxt);
 }
 
-$("#nextb").onclick = () => { if (!nextUp()) { const n = pickNext(); if (n) play(n); } };
+$("#nextb").onclick = () => { if (cur) telPush({ event: "skip_next", id: cur.id, pos: Math.round(audio.currentTime * 10) / 10 }); if (!nextUp()) { const n = pickNext(); if (n) play(n); } };
 $("#prevb").onclick = () => prevTrack();
 $("#playb").onclick = () => { if (audio.paused) audio.play(); else audio.pause(); };
 
@@ -1388,11 +1398,17 @@ $("#fav").onclick = async () => {
   else patchCard(target.id);
   showToast(on ? "Added to Favourites" : "Removed from Favourites");
 
+  telPush({ event: "fav", id: target.id, on: on ? 1 : 0 });
   try {
     const fr = await fetch(`/api/fav?id=${target.id}&on=${on ? 1 : 0}`);
     if (!fr.ok) throw new Error("HTTP " + fr.status);
   } catch (e) {
-    // Revert cleanly on error
+    if ((e instanceof TypeError) || !serverReachable || offlineMode) {
+      // network-level failure: queued for replay, keep the optimistic UI
+      showToast((on ? "Added to Favourites" : "Removed from Favourites") + " — will sync offline");
+      return;
+    }
+    // Revert cleanly on a real server error
     on ? favSet.delete(target.id) : favSet.add(target.id);
     syncBtns();
     buildFilters();
@@ -4061,7 +4077,7 @@ function flushProgressNow() {
   }
   try { setTrackProg(cur.id, p, audio.duration, false); saveProgMap(); } catch (e) {}
 }
-window.addEventListener("pagehide", () => { flushListen(true); flushProgressNow(); });
+window.addEventListener("pagehide", () => { flushListen(true); flushProgressNow();; telFlush(true); });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") flushProgressNow();
   else syncWakeLock();
@@ -4236,3 +4252,196 @@ document.querySelectorAll("dialog").forEach(dlg => {
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close();
   });
 });
+
+// ================= Offline mode, outbox + playback telemetry =================
+let serverReachable = true;
+let offlineForced = (() => { try { return localStorage.getItem("gbofflinemode") === "1"; } catch (e) { return false; } })();
+let offlineMode = offlineForced;
+const GB_OUTBOX_KEY = "gboutbox";
+const GB_LIB_CACHE = "gblibcache";
+
+function outboxLoad() { try { const v = JSON.parse(localStorage.getItem(GB_OUTBOX_KEY) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+function outboxSave(q) { try { localStorage.setItem(GB_OUTBOX_KEY, JSON.stringify(q.slice(-500))); } catch (e) {} }
+function outboxPush(url, method, body, ct) {
+  const q = outboxLoad();
+  const entry = { url, method: method || "GET", body: body || null, ct: ct || null, ts: Date.now() };
+  const last = q[q.length - 1];
+  if (last && last.url === url && url === "/api/progress") q[q.length - 1] = entry;
+  else q.push(entry);
+  outboxSave(q);
+}
+async function outboxFlush() {
+  const q = outboxLoad();
+  if (!q.length) return;
+  const rest = [];
+  let done = 0;
+  for (const it of q) {
+    try {
+      const r = await fetch(it.url, { method: it.method, headers: it.ct ? { "Content-Type": it.ct } : undefined, body: it.body || undefined });
+      if (!r.ok && r.status >= 500) rest.push(it); else done++;
+    } catch (e) { rest.push(it); }
+  }
+  outboxSave(rest);
+  if (done > 0) showToast(`Synced ${done} offline change(s)`);
+}
+function refreshOfflineMode(silent) {
+  const next = offlineForced || !serverReachable;
+  const changed = next !== offlineMode;
+  offlineMode = next;
+  document.body.classList.toggle("offline-mode", offlineMode);
+  const badge = $("#offlineBadge");
+  if (badge) {
+    badge.hidden = !offlineMode;
+    badge.textContent = offlineForced ? "Offline view — downloaded tracks only" : "Offline — downloaded tracks only; changes will sync";
+  }
+  const btn = $("#offlineModeBtn");
+  if (btn) { btn.textContent = "Offline Mode: " + (offlineForced ? "On" : "Off"); btn.setAttribute("aria-pressed", offlineForced ? "true" : "false"); }
+  if (changed) {
+    invalidateList();
+    try { buildFilters(); } catch (e) {}
+    render(true);
+    if (!silent) showToast(offlineMode ? "Offline mode — showing downloaded tracks only" : "Online — showing full library");
+  }
+}
+function setOfflineState() { refreshOfflineMode(true); showToast("Server unreachable — offline mode"); }
+function pingServer() {
+  if (document.hidden || !navigator.onLine) return;
+  fetch("/healthz", { cache: "no-store" }).then(r => {
+    if (r && r.ok) {
+      if (!serverReachable) {
+        const wasOffline = offlineMode;
+        serverReachable = true;
+        refreshOfflineMode(true);
+        outboxFlush();
+        if (wasOffline && !offlineForced) showToast("Back online — syncing offline changes");
+      }
+    } else throw new Error("bad");
+  }).catch(() => {
+    if (serverReachable) { serverReachable = false; setOfflineState(); }
+  });
+}
+window.addEventListener("offline", () => { serverReachable = false; refreshOfflineMode(true); showToast("Offline — downloaded tracks only"); });
+window.addEventListener("online", () => { pingServer(); });
+setInterval(pingServer, 20000);
+if ($("#offlineModeBtn")) $("#offlineModeBtn").onclick = () => {
+  offlineForced = !offlineForced;
+  try { localStorage.setItem("gbofflinemode", offlineForced ? "1" : "0"); } catch (e) {}
+  refreshOfflineMode(false);
+};
+
+// Any mutating request that fails at the network level is kept in the outbox
+(() => {
+  if (window.__gbFetchWrapped) return;
+  window.__gbFetchWrapped = true;
+  const orig = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    const method = ((init && init.method) || (typeof input === "object" && input && input.method) || "GET").toUpperCase();
+    const p = orig(input, init);
+    const mutating = method !== "GET" || /^\/api\/(fav\?|play\?|history\?id=)/.test(url);
+    if (!mutating || url.startsWith("/api/telemetry")) return p;
+    return p.catch(err => {
+      const body = (init && typeof init.body === "string") ? init.body : null;
+      let ct = null;
+      if (init && init.headers && typeof init.headers === "object" && !(init.headers instanceof Headers)) ct = init.headers["Content-Type"] || null;
+      outboxPush(url, method, body, ct);
+      if (serverReachable) { serverReachable = false; refreshOfflineMode(true); }
+      showToast("Offline — changes will sync when reconnected");
+      throw err;
+    });
+  };
+})();
+if (serverReachable) outboxFlush();
+
+// ---- Playback telemetry (for offline recommendations / agent analysis)
+function gbClientId() {
+  try {
+    let c = localStorage.getItem("gbclientid");
+    if (!c) {
+      c = (window.crypto && crypto.randomUUID) ? crypto.randomUUID().slice(0, 12) : String(Math.random()).slice(2, 12);
+      localStorage.setItem("gbclientid", c);
+    }
+    return c;
+  } catch (e) { return "nocid"; }
+}
+const telCid = gbClientId();
+let telBuf = [];
+let telCur = null;
+function telPush(ev) {
+  ev.ts = Date.now();
+  ev.cid = telCid;
+  telBuf.push(ev);
+  if (telBuf.length >= 20) telFlush(false);
+}
+function telStart(x) {
+  if (!x) return;
+  const ctx = {
+    q: ($("#q") && $("#q").value) ? String($("#q").value).slice(0, 80) : "",
+    creator: (typeof fCreator !== "undefined" ? fCreator : "") || "",
+    cat: (typeof fCat !== "undefined" ? fCat : "") || "",
+    series: (typeof fSeries !== "undefined" ? fSeries : "") || "",
+    fav: (typeof fFav !== "undefined" && fFav) ? 1 : 0,
+    unplayed: (typeof fUnplayed !== "undefined" && fUnplayed) ? 1 : 0,
+    offlineView: (typeof fOffline !== "undefined" && fOffline) ? 1 : 0,
+    shuf: (typeof shuf !== "undefined" && shuf) ? 1 : 0,
+    smart: (typeof smartShuffle !== "undefined" && smartShuffle) ? 1 : 0,
+    rep: (typeof rep !== "undefined" ? rep : ""),
+    rate: (typeof rate !== "undefined" ? rate : 1),
+    pl: (typeof plView !== "undefined" && plView) || "",
+    sp: (typeof spView !== "undefined" && spView) || "",
+    offlineMode: offlineMode ? 1 : 0
+  };
+  telCur = { id: x.id, dur: x.dur || 0, startedAt: Date.now(), listened: 0, lastTick: Date.now(), ended: false };
+  telPush({ event: "start", id: x.id, dur: x.dur || 0, pos: Math.round((audio.currentTime || 0) * 10) / 10, listened: 0, ctx });
+}
+function telTick() {
+  if (!telCur) return;
+  const now = Date.now();
+  if (!audio.paused) telCur.listened += (now - telCur.lastTick) / 1000;
+  telCur.lastTick = now;
+}
+function telFinalize(id, pos) {
+  telTick();
+  if (!telCur || telCur.id !== id) { telCur = null; return; }
+  const dur = (audio.duration && isFinite(audio.duration)) ? audio.duration : (telCur.dur || 0);
+  const endedNow = !!(telCur.ended || audio.ended);
+  const listened = Math.round(telCur.listened * 10) / 10;
+  const skipped = !endedNow && dur > 0 && listened < dur * 0.3;
+  telPush({ event: "stop", id, pos: Math.round((pos || 0) * 10) / 10, dur: Math.round(dur), listened, completed: endedNow ? 1 : 0, skipped: skipped ? 1 : 0 });
+  if (endedNow) telPush({ event: "ended", id, listened });
+  telCur = null;
+}
+function telFlush(keepalive) {
+  telTick();
+  if (!telBuf.length) return;
+  const events = telBuf.splice(0, telBuf.length);
+  const payload = JSON.stringify({ events });
+  try {
+    fetch("/api/telemetry", { method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: !!keepalive }).catch(() => {
+      outboxPush("/api/telemetry", "POST", payload, "application/json");
+    });
+  } catch (e) { outboxPush("/api/telemetry", "POST", payload, "application/json"); }
+}
+setInterval(() => { telTick(); telFlush(false); }, 10000);
+audio.addEventListener("ended", () => { if (telCur) { telTick(); telCur.ended = true; } });
+audio.addEventListener("seeking", () => { if (telCur && !audio.paused) telPush({ event: "seek", id: telCur.id, pos: Math.round(audio.currentTime * 10) / 10, dur: Math.round(audio.duration || telCur.dur || 0) }); });
+
+// ---- Immediate artwork swap (never show the previous track's cover)
+function setArtImmediate(imgEl, id, small, onFail) {
+  if (!imgEl) return;
+  if (imgEl.dataset.artId === id) return;
+  imgEl.dataset.artId = id;
+  const url = artUrl(id, small);
+  imgEl.style.opacity = "0";
+  const pre = new Image();
+  const done = ok => {
+    if (!cur || cur.id !== id) return;
+    imgEl.src = ok ? url : "/placeholder.svg";
+    imgEl.style.opacity = "";
+    if (!ok && onFail) onFail();
+  };
+  pre.onload = () => done(true);
+  pre.onerror = () => done(false);
+  pre.src = url;
+}
+self.refreshOfflineMode = refreshOfflineMode;

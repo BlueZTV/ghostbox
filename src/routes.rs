@@ -103,6 +103,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/history", get(api_history).post(api_history_post))
         .route("/api/backup", get(api_backup_get).post(api_backup_post))
         .route("/api/play", get(api_play))
+        .route(
+            "/api/telemetry",
+            get(api_telemetry_get).post(api_telemetry_post),
+        )
         .route("/api/roulette", get(api_roulette))
         .route("/api/new", get(api_new))
         .route("/api/search", get(api_search))
@@ -1104,6 +1108,33 @@ async fn api_play(State(st): State<AppState>, Query(q): Query<IdQuery>) -> Respo
         });
     st.bump_revision();
     json_no_cache(json!({"ok": true, "plays": new_count}))
+}
+
+#[derive(Deserialize)]
+struct TelemetryQuery {
+    limit: Option<i64>,
+    id: Option<String>,
+}
+
+async fn api_telemetry_get(State(st): State<AppState>, Query(q): Query<TelemetryQuery>) -> Response {
+    let limit = q.limit.unwrap_or(200).clamp(1, 5000);
+    let events = st.db.recent_playback_events(limit, q.id.as_deref());
+    json_no_cache(json!({"ok": true, "events": events}))
+}
+
+async fn api_telemetry_post(State(st): State<AppState>, body: Option<Json<Value>>) -> Response {
+    let events: Vec<Value> = body
+        .as_ref()
+        .and_then(|b| b.0.get("events"))
+        .and_then(|e| e.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if events.is_empty() {
+        return json_no_cache(json!({"ok": true, "stored": 0}));
+    }
+    let capped: Vec<Value> = events.into_iter().take(500).collect();
+    let n = st.db.insert_playback_events(&capped);
+    json_no_cache(json!({"ok": true, "stored": n}))
 }
 
 #[derive(Deserialize)]
