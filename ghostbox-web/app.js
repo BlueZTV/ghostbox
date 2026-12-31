@@ -4584,8 +4584,18 @@ if ($("#djBtn")) {
     syncDjBtn();
     if (djMode) {
       await ensureDjModel();
-      showToast("DJ: on — picks weighted by your listening");
+      // DJ is a shuffle policy: switch shuffle on so picks actually use the model.
+      if (!shuf) {
+        shuf = true;
+        try { localStorage.setItem("gbshuf", "1"); } catch (e) {}
+        syncBtns();
+      }
+      showToast("DJ: on — shuffle picks weighted by your listening");
       runSmartDL();
+      if (!cur) {
+        const n = pickNext();
+        if (n) play(n);
+      }
     } else showToast("DJ: off");
   };
 }

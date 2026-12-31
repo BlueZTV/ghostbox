@@ -1,3 +1,7 @@
+# GhostBox 0.6.2
+
+- DJ mode is now one click to play: turning DJ on also switches shuffle on (DJ is a shuffle policy) and, if nothing is playing, starts a DJ-weighted pick straight away. Service worker v46.
+
 # GhostBox 0.6.1
 
 - DJ model: favourites now weigh as much as an explicit thumbs-up, and a creator whose tracks you favourite often gets a small affinity boost. Client DJ weighting also lifts favourited picks slightly.
