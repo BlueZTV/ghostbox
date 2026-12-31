@@ -12,6 +12,8 @@ let samplesOpen = false;
 let sleepMode = "off"; // off | timer | eot
 let favSet = new Set();
 let cur = null;
+// play navigation history (for the Back / previous-track button)
+let navHist = [], navPos = -1, navSuppress = false;
 let smartShuffle = localStorage.getItem("gbsmartshuffle") !== "0"; // weighted toward unplayed
 let listenMark = 0, listenAcc = 0; // seconds actually played, flushed to /api/listen
 let listenDays = {};
@@ -900,6 +902,12 @@ function play(x, pos) {
   if (fadeIv) { clearInterval(fadeIv); fadeIv = null; audio.volume = 1; }
   const prevId = cur ? cur.id : null;
   cur = x;
+  if (!navSuppress) {
+    navHist = navHist.slice(0, navPos + 1);
+    if (navHist[navHist.length - 1] !== x.id) navHist.push(x.id);
+    if (navHist.length > 100) navHist.shift();
+    navPos = navHist.length - 1;
+  }
   if (prevId && prevId !== x.id) { clearAB(false); patchCard(prevId); }
   patchCard(x.id);
   clearPreloader();
@@ -1068,6 +1076,22 @@ bindScrubber($("#progwrap"));
 bindScrubber($("#npProgWrap"));
 
 // ---- queue / next / repeat / shuffle
+function prevTrack() {
+  for (let i = navPos - 1; i >= 0; i--) {
+    const x = byId.get(navHist[i]);
+    if (x && (!cur || x.id !== cur.id)) {
+      navPos = i;
+      navSuppress = true;
+      try { play(x); } finally { navSuppress = false; }
+      updateProgressUI();
+      return;
+    }
+  }
+  // no earlier track in this session: behave like before (restart)
+  audio.currentTime = 0;
+  updateProgressUI();
+}
+
 function nextUp() {
   if (!queue.length) return false;
   const id = queue.shift();
@@ -1110,7 +1134,7 @@ function onEnded() {
 }
 
 $("#nextb").onclick = () => { if (!nextUp()) { const n = pickNext(); if (n) play(n); } };
-$("#prevb").onclick = () => { audio.currentTime = 0; updateProgressUI(); };
+$("#prevb").onclick = () => prevTrack();
 $("#playb").onclick = () => { if (audio.paused) audio.play(); else audio.pause(); };
 
 function syncBtns() {
@@ -3594,7 +3618,7 @@ function setupMediaSessionHandlers() {
   };
   set("play", () => audio.play());
   set("pause", () => audio.pause());
-  set("previoustrack", () => { audio.currentTime = 0; updateMediaPosition(); });
+  set("previoustrack", () => { prevTrack(); updateMediaPosition(); });
   set("nexttrack", () => $("#nextb").click());
   // no seekbackward/seekforward handlers: iOS/Android lock-screen then show
   // previous/next track buttons instead of the ±10s skip buttons.

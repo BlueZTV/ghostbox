@@ -1,3 +1,7 @@
+# GhostBox 0.4.27
+
+- Back now goes to the previous track: the player keeps a session play history (up to 100 entries) and the Back button / lock-screen previous-track steps backwards through it; with no earlier track it restarts the current one as before. Service worker v32.
+
 # GhostBox 0.4.26
 
 - DB + serving trims: unused indexes (idx_files_cat, idx_files_mtime) dropped so file inserts/updates don't maintain dead indexes; orphan waveform rows cleaned at open; PRAGMA optimize on shutdown; /api/index.json omits trailing null replay-gain fields (client reads i[8]/i[9] with != null) — raw index 472 KB -> 433 KB.
