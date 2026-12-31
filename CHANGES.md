@@ -1,3 +1,7 @@
+# GhostBox 0.4.32
+
+- Card actions decluttered: the two download controls ("↓ Offline" + MP3 arrow) are now one ↓ button that opens a small menu — "Download MP3" or "Save offline" (flips to "Remove offline copy" once saved). Same menu on mobile; closes on outside tap/Escape. Service worker v38.
+
 # GhostBox 0.4.31
 
 - Nerd EQ polish: EQ presets (Flat/Warm Bass/Voice/Night/Crisp) now carry 10-band curves too and apply them in nerd mode; band points are draggable directly on the response graph; the graph baseline is centred again (boost is kept out of the EQ curve) so flat 0 dB aligns with the band points; preset "User EQ" renamed "User"; preset buttons stay on one line, band label+value share one line. Service worker v37.

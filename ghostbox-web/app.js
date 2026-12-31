@@ -439,8 +439,7 @@ function cardHTML(x) {
         ${plView
           ? '<button class="mini plrm" type="button" title="Remove from playlist">✕ Remove</button>'
           : '<button class="mini qnext" type="button" title="Play next">Next</button><button class="mini qadd" type="button" title="Add to queue">+ Queue</button><button class="mini pladd" type="button" title="Add to playlist">+ Playlist</button>'}
-        <button class="mini offadd${offlineIds.has(x.id) ? " off-ok" : ""}" type="button" title="${offlineIds.has(x.id) ? "Remove offline copy" : "Save for offline playback"}">${offlineIds.has(x.id) ? "✓ Offline" : "↓ Offline"}</button>
-        <a class="mini dl" href="/audio?id=${x.id}&dl=1" download title="Download MP3">↓</a>
+        <button class="mini dl dlmenu${offlineIds.has(x.id) ? " off-ok" : ""}" type="button" data-dl-id="${x.id}" aria-haspopup="menu" aria-expanded="false" title="${offlineIds.has(x.id) ? "Download options — saved offline" : "Download options"}">↓</button>
       </div>
     </div>
     ${frac > 0 ? `<div class="card-prog"><div class="card-prog-fill" style="transform:scaleX(${frac.toFixed(4)})"></div></div>` : ""}
@@ -619,6 +618,12 @@ $("#grid").addEventListener("click", async e => {
   if (offBtn) {
     e.stopPropagation();
     toggleOfflineTrack(id, offBtn);
+    return;
+  }
+  const dlBtn = e.target.closest(".dlmenu");
+  if (dlBtn) {
+    e.stopPropagation();
+    openDlMenu(dlBtn);
     return;
   }
   if (e.target.closest(".pladd")) {
@@ -3262,6 +3267,63 @@ async function toggleOfflineTrack(id, btnEl) {
     if (btnEl) btnEl.textContent = "↓ Offline";
     showToast("Offline save failed");
   }
+}
+
+
+// ---- Download menu: one ↓ button per card -> "Download MP3" / "Save offline"
+let dlMenuEl = null, dlMenuId = null, dlMenuBtn = null;
+function ensureDlMenu() {
+  if (dlMenuEl) return dlMenuEl;
+  const m = document.createElement("div");
+  m.id = "dlMenu"; m.className = "dl-menu"; m.setAttribute("role", "menu"); m.hidden = true;
+  m.innerHTML = '<button type="button" role="menuitem" data-dl="mp3">Download MP3</button><button type="button" role="menuitem" data-dl="offline">Save offline</button>';
+  document.body.append(m);
+  m.addEventListener("click", ev => {
+    const b = ev.target.closest("[data-dl]");
+    if (!b || !dlMenuId) return;
+    const id = dlMenuId;
+    if (b.dataset.dl === "mp3") {
+      const a = document.createElement("a");
+      a.href = "/audio?id=" + encodeURIComponent(id) + "&dl=1";
+      a.download = "";
+      document.body.append(a); a.click(); a.remove();
+      showToast("Downloading MP3…");
+    } else {
+      toggleOfflineTrack(id, null);
+    }
+    closeDlMenu();
+  });
+  document.addEventListener("pointerdown", ev => {
+    if (dlMenuEl && !dlMenuEl.hidden && !ev.target.closest("#dlMenu") && !ev.target.closest(".dlmenu")) closeDlMenu();
+  }, true);
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeDlMenu(); });
+  dlMenuEl = m;
+  return m;
+}
+function openDlMenu(btn) {
+  const m = ensureDlMenu();
+  const id = btn.dataset.dlId;
+  dlMenuId = id; dlMenuBtn = btn;
+  const off = offlineIds.has(id);
+  const ob = m.querySelector('[data-dl="offline"]');
+  if (ob) ob.textContent = off ? "Remove offline copy" : "Save offline";
+  m.hidden = false;
+  const r = btn.getBoundingClientRect();
+  const mw = 180, mh = m.offsetHeight || 84;
+  const left = Math.min(Math.max(8, r.right - mw), window.innerWidth - mw - 8);
+  let top = r.top - mh - 6;
+  if (top < 8) top = r.bottom + 6;
+  m.style.left = left + "px";
+  m.style.top = top + "px";
+  document.querySelectorAll(".dlmenu[aria-expanded=true]").forEach(b => b.setAttribute("aria-expanded", "false"));
+  btn.setAttribute("aria-expanded", "true");
+  const first = m.querySelector("button");
+  if (first) first.focus({ preventScroll: true });
+}
+function closeDlMenu() {
+  if (dlMenuEl) dlMenuEl.hidden = true;
+  if (dlMenuBtn) dlMenuBtn.setAttribute("aria-expanded", "false");
+  dlMenuId = null; dlMenuBtn = null;
 }
 
 async function saveTracksOffline(ids) {

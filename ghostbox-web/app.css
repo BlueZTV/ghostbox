@@ -3609,3 +3609,30 @@ button.danger { color: #ff7b9c; border-color: rgba(255,123,156,.45); }
 .fx-band .bl { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; }
 .fx-band .bl span { font-size: 9px; color: var(--dim); letter-spacing: 0.4px; }
 .eq-curve { cursor: ns-resize; touch-action: none; }
+
+/* Download menu (single ↓ per card -> Download MP3 / Save offline) */
+.dl-menu {
+  position: fixed;
+  z-index: 4000;
+  display: flex;
+  flex-direction: column;
+  min-width: 172px;
+  padding: 4px;
+  gap: 2px;
+  background: var(--surf, #141018);
+  border: 1px solid var(--acc-ring);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+.dl-menu[hidden] { display: none; }
+.dl-menu button {
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: var(--fg);
+  font: 500 12px/1.4 var(--mono, monospace);
+  padding: 8px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.dl-menu button:hover, .dl-menu button:focus-visible { background: var(--acc-dim); color: var(--acc-hi); outline: none; }
