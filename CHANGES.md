@@ -1,3 +1,7 @@
+# GhostBox 0.4.26
+
+- DB + serving trims: unused indexes (idx_files_cat, idx_files_mtime) dropped so file inserts/updates don't maintain dead indexes; orphan waveform rows cleaned at open; PRAGMA optimize on shutdown; /api/index.json omits trailing null replay-gain fields (client reads i[8]/i[9] with != null) — raw index 472 KB -> 433 KB.
+
 # GhostBox 0.4.25
 
 - Roulette / Play All Shown row now sits below the filter toolbar and playlists row, directly above the library grid (was at the very top under the header). Service worker v31.

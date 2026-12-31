@@ -39,10 +39,12 @@ impl Db {
               has_art INTEGER
             );
             CREATE INDEX IF NOT EXISTS idx_files_creator ON files(creator);
-            CREATE INDEX IF NOT EXISTS idx_files_cat ON files(cat);
             CREATE INDEX IF NOT EXISTS idx_files_dur ON files(dur);
-            CREATE INDEX IF NOT EXISTS idx_files_mtime ON files(mtime);
             CREATE INDEX IF NOT EXISTS idx_files_has_art ON files(has_art);
+            -- never referenced by a query (checked with EXPLAIN QUERY PLAN): drop
+            -- them so file inserts/updates don't maintain dead indexes
+            DROP INDEX IF EXISTS idx_files_cat;
+            DROP INDEX IF EXISTS idx_files_mtime;
             CREATE TABLE IF NOT EXISTS kv(
               key TEXT PRIMARY KEY,
               value TEXT
@@ -56,6 +58,11 @@ impl Db {
         )?;
         let _ = conn.execute("ALTER TABLE files ADD COLUMN rg_gain REAL", []);
         let _ = conn.execute("ALTER TABLE files ADD COLUMN rg_peak REAL", []);
+        // orphan waveform rows (files that were renamed/removed) are never read
+        let _ = conn.execute(
+            "DELETE FROM waveforms WHERE id NOT IN (SELECT id FROM files)",
+            [],
+        );
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -72,7 +79,7 @@ impl Db {
     /// Checkpoint WAL cleanly on graceful shutdown.
     pub fn wal_checkpoint_truncate(&self) {
         self.with_conn(|conn| {
-            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            let _ = conn.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);");
         });
     }
 

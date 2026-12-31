@@ -245,9 +245,28 @@ impl AppState {
                 .map(|it| {
                     let ci = intern_name(&it.creator, &mut names, &mut nidx);
                     let cj = intern_name(&it.cat, &mut names, &mut nidx);
-                    serde_json::json!([
-                        it.id, ci, cj, it.title, it.dur, it.m, it.ha, -1i32, it.rg_gain, it.rg_peak
-                    ])
+                    {
+                        // trailing nulls (replay-gain, set on ~0 tracks) are omitted:
+                        // the client reads i[8]/i[9] with != null, which undefined
+                        // satisfies — saves ~12 bytes per item in the payload.
+                        let mut row = vec![
+                            serde_json::json!(it.id),
+                            serde_json::json!(ci),
+                            serde_json::json!(cj),
+                            serde_json::json!(it.title),
+                            serde_json::json!(it.dur),
+                            serde_json::json!(it.m),
+                            serde_json::json!(it.ha),
+                            serde_json::json!(-1i32),
+                        ];
+                        if let Some(g) = it.rg_gain {
+                            row.push(serde_json::json!(g));
+                            if let Some(p) = it.rg_peak {
+                                row.push(serde_json::json!(p));
+                            }
+                        }
+                        serde_json::Value::Array(row)
+                    }
                 })
                 .collect();
             serde_json::to_vec(&serde_json::json!({
