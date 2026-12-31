@@ -843,7 +843,6 @@ async fn api_fav(State(st): State<AppState>, Query(q): Query<FavQuery>) -> Respo
     json_no_cache(json!({"ok": true, "favs": favs}))
 }
 
-
 #[derive(Deserialize)]
 struct RateQuery {
     id: Option<String>,
@@ -861,15 +860,15 @@ async fn api_rate(State(st): State<AppState>, Query(q): Query<RateQuery>) -> Res
         Some("-1") => -1,
         _ => 0,
     };
-    let ratings: HashMap<String, i64> = st
-        .db
-        .kv_update("ratings", HashMap::<String, i64>::new(), |r| {
-            if v == 0 {
-                r.remove(&item.id);
-            } else {
-                r.insert(item.id.clone(), v);
-            }
-        });
+    let ratings: HashMap<String, i64> =
+        st.db
+            .kv_update("ratings", HashMap::<String, i64>::new(), |r| {
+                if v == 0 {
+                    r.remove(&item.id);
+                } else {
+                    r.insert(item.id.clone(), v);
+                }
+            });
     st.bump_revision();
     json_no_cache(json!({"ok": true, "v": v, "n": ratings.len()}))
 }
@@ -880,12 +879,10 @@ async fn api_came(State(st): State<AppState>, Query(q): Query<IdQuery>) -> Respo
     let Some(item) = st.item_by_id(&id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let n = st
-        .db
-        .kv_update("came", HashMap::<String, i64>::new(), |m| {
-            let e = m.entry(item.id.clone()).or_insert(0);
-            *e = (*e + 1).min(10_000);
-        });
+    let n = st.db.kv_update("came", HashMap::<String, i64>::new(), |m| {
+        let e = m.entry(item.id.clone()).or_insert(0);
+        *e = (*e + 1).min(10_000);
+    });
     st.bump_revision();
     json_no_cache(json!({"ok": true, "came": n}))
 }
@@ -896,7 +893,9 @@ async fn api_came(State(st): State<AppState>, Query(q): Query<IdQuery>) -> Respo
 /// lazily when older than 6 h so the schedule is: every 6 hours of activity, or on
 /// demand by deleting the kv / bumping events.
 async fn api_dj(State(st): State<AppState>) -> Response {
-    let cached = st.db.kv_get_or::<serde_json::Value>("dj_model", serde_json::Value::Null);
+    let cached = st
+        .db
+        .kv_get_or::<serde_json::Value>("dj_model", serde_json::Value::Null);
     let built = cached.get("built").and_then(|v| v.as_i64()).unwrap_or(0);
     let now = unix_now_ms();
     if !cached.is_null() && now - built < DJ_MODEL_TTL_MS {
@@ -1010,9 +1009,7 @@ fn build_dj_model(st: &AppState) -> serde_json::Value {
             continue;
         }
         if let Some(item) = st.item_by_id(id) {
-            let e = per_creator
-                .entry(item.creator.clone())
-                .or_insert((0.0, 0));
+            let e = per_creator.entry(item.creator.clone()).or_insert((0.0, 0));
             e.0 += *sig;
             e.1 += 1;
         }
@@ -1065,10 +1062,16 @@ async fn security_headers(req: axum::extract::Request, next: axum::middleware::N
     let mut resp = next.run(req).await;
     let h = resp.headers_mut();
     if !h.contains_key(header::X_CONTENT_TYPE_OPTIONS) {
-        h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        h.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
     }
     if !h.contains_key(header::REFERRER_POLICY) {
-        h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+        h.insert(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        );
     }
     if !h.contains_key(header::X_FRAME_OPTIONS) {
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
@@ -1369,7 +1372,10 @@ struct TelemetryQuery {
     id: Option<String>,
 }
 
-async fn api_telemetry_get(State(st): State<AppState>, Query(q): Query<TelemetryQuery>) -> Response {
+async fn api_telemetry_get(
+    State(st): State<AppState>,
+    Query(q): Query<TelemetryQuery>,
+) -> Response {
     let limit = q.limit.unwrap_or(200).clamp(1, 5000);
     let events = st.db.recent_playback_events(limit, q.id.as_deref());
     json_no_cache(json!({"ok": true, "events": events}))
@@ -1561,7 +1567,9 @@ async fn api_playlist_post(
                 // Playlist portability: merge an exported playlists map (no deletes).
                 if let Some(map) = &body.playlists {
                     for (n, ids) in map {
-                        pls.entry(n.clone()).or_default().extend(ids.iter().cloned());
+                        pls.entry(n.clone())
+                            .or_default()
+                            .extend(ids.iter().cloned());
                         let list = pls.get_mut(n).unwrap();
                         list.sort();
                         list.dedup();
