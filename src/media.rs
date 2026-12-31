@@ -109,6 +109,13 @@ pub fn extract_art(
         let _ = fs::write(&out, b"");
     }
 
+    if found {
+        // pre-generate the card-size variant so the first scroll never pays an
+        // on-demand ffmpeg resize per cover
+        let small = thumbs_dir.join(format!("{id}-s.jpg"));
+        make_small_thumb(&out, &small);
+    }
+
     let ha = if found { 1 } else { 0 };
     db.set_art_flag(&src_path.to_string_lossy(), ha);
     (if found { Some(out) } else { None }, ha)

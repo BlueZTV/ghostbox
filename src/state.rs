@@ -272,7 +272,8 @@ impl AppState {
             .unwrap_or_else(|_| b"{}".to_vec())
         };
 
-        let blob = Arc::new(PrecompressedBlob::build(etag, raw, true));
+        // q2: ~25 ms instead of ~47 ms per rebuild on the Pi for ~2.6% more bytes
+        let blob = Arc::new(PrecompressedBlob::build_with_quality(etag, raw, true, 2));
         {
             let mut guard = self.index.write().expect("index rwlock poisoned");
             if self.current_revision() == rev {

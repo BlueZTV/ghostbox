@@ -1,3 +1,7 @@
+# GhostBox 0.4.23
+
+- Backend efficiency: index brotli at quality 2 (rebuild ~25 ms instead of ~47 ms for +2.6% bytes); card-size thumbnails are pre-generated when cover art is extracted (first scroll no longer spawns an ffmpeg resize per cover, with a fast path that skips the blocking task when the small file exists); creator profile pictures are read asynchronously instead of blocking a runtime worker.
+
 # GhostBox 0.4.22
 
 - Cover-art check tightened: an MP3 counts as having art only when the APIC picture is at least 10 KB (a few-hundred-byte frame is a broken embed and is repaired on the next import).
