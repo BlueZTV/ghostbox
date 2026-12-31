@@ -2252,24 +2252,31 @@ $("#samplesGrid").addEventListener("click", async e => {
 
 // ---- Web Audio 3-Band EQ, Volume Boost, ReplayGain, and Live Spectrum Pulse (lazy-init!)
 const EQ_PRESETS = {
-  flat:  { bass: 0, mid: 0, treble: 0 },
-  bass:  { bass: 6, mid: -1, treble: 1 },
-  voice: { bass: -3, mid: 4.5, treble: 2 },
-  night: { bass: -4, mid: 1.5, treble: -2.5 },
-  crisp: { bass: 1.5, mid: 0, treble: 5 }
+  flat:  { bass: 0, mid: 0, treble: 0, bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  bass:  { bass: 6, mid: -1, treble: 1, bands: [6, 5, 3, 1, -1, -1, -0.5, 0, 0.5, 1] },
+  voice: { bass: -3, mid: 4.5, treble: 2, bands: [-3, -2, 0, 3, 4.5, 4.5, 3, 2, 2, 1] },
+  night: { bass: -4, mid: 1.5, treble: -2.5, bands: [-4, -3, -2, 0, 1.5, 1.5, 0.5, -1, -2.5, -3] },
+  crisp: { bass: 1.5, mid: 0, treble: 5, bands: [1.5, 1, 0.5, 0, 0, 0, 0, 1, 3, 5] }
 };
 let fxState = (() => {
   try {
     const parsed = Object.assign({ enabled: false, rg: false, viz: false, preset: "flat", bass: 0, mid: 0, treble: 0, boost: 0, user: { bass: 0, mid: 0, treble: 0 } }, JSON.parse(localStorage.getItem("gbfx") || "{}"));
     // User EQ: always an object of numbers (old saved "custom" sliders become the user preset)
     const u = parsed.user && typeof parsed.user === "object" ? parsed.user : {};
+    const uBands = (Array.isArray(u.bands) && u.bands.length === 10 && u.bands.every(Number.isFinite))
+      ? u.bands.map(v => Math.min(12, Math.max(-12, v)))
+      : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     parsed.user = {
       bass: Number.isFinite(u.bass) ? u.bass : 0,
       mid: Number.isFinite(u.mid) ? u.mid : 0,
-      treble: Number.isFinite(u.treble) ? u.treble : 0
+      treble: Number.isFinite(u.treble) ? u.treble : 0,
+      bands: uBands
     };
     if (parsed.preset === "custom" || parsed.preset === "user") {
-      parsed.user = { bass: parsed.bass || 0, mid: parsed.mid || 0, treble: parsed.treble || 0 };
+      parsed.user = {
+        bass: parsed.bass || 0, mid: parsed.mid || 0, treble: parsed.treble || 0,
+        bands: (Array.isArray(parsed.bands) && parsed.bands.length === 10) ? parsed.bands.map(v => Math.min(12, Math.max(-12, v))) : uBands
+      };
       parsed.preset = "user";
     }
     // Migrate legacy percentage boost (100..150) to dB (0..18)
@@ -2479,6 +2486,13 @@ function syncFxUi() {
   const sl3 = document.querySelector(".fx-sliders");
   if (sl3) sl3.hidden = nerdEq;
   renderNerdEq();
+  document.querySelectorAll("#eqBands input").forEach(inp => {
+    const i = +inp.dataset.band;
+    const v = fxState.bands[i] || 0;
+    inp.value = String(v);
+    const out = inp.parentElement && inp.parentElement.querySelector("output");
+    if (out) out.textContent = (v > 0 ? "+" : "") + v;
+  });
   drawEqCurve();
   applyAudioFx();
 }
@@ -2494,6 +2508,7 @@ $("#fxPresets").addEventListener("click", e => {
   fxState.enabled = true;
   fxState.preset = b.dataset.preset;
   fxState.bass = p.bass; fxState.mid = p.mid; fxState.treble = p.treble;
+  if (Array.isArray(p.bands) && p.bands.length === 10) fxState.bands = p.bands.slice();
   saveFxState();
   syncFxUi();
 });
@@ -2506,7 +2521,10 @@ for (const [id, key] of [["#eqBass", "bass"], ["#eqMid", "mid"], ["#eqTreble", "
     } else {
       // Whatever the sliders are set to IS the User EQ; auto-saved on every move.
       fxState.preset = "user";
-      fxState.user = { bass: fxState.bass, mid: fxState.mid, treble: fxState.treble };
+      fxState.user = {
+        bass: fxState.bass, mid: fxState.mid, treble: fxState.treble,
+        bands: (fxState.user && Array.isArray(fxState.user.bands)) ? fxState.user.bands.slice() : fxState.bands.slice()
+      };
     }
     saveFxState();
     syncFxUi();
@@ -2539,30 +2557,37 @@ if ($("#nerdBtn")) $("#nerdBtn").onclick = () => {
 };
 syncNerdBtn();
 
+function setUserBand(i, val) {
+  fxState.enabled = true;
+  fxState.bands[i] = val;
+  fxState.preset = "user";
+  fxState.user = Object.assign({}, fxState.user, { bands: fxState.bands.slice() });
+  saveFxState();
+  syncFxUi();
+}
+
 function renderNerdEq() {
   const host = $("#eqBands");
   if (!host || host.children.length) return;
   EQ_BAND_LBL.forEach((lbl, i) => {
     const l = document.createElement("label");
     l.className = "fx-band";
+    const hd = document.createElement("span");
+    hd.className = "bl";
     const span = document.createElement("span");
     span.textContent = lbl;
-    const inp = document.createElement("input");
-    inp.type = "range"; inp.min = "-12"; inp.max = "12"; inp.step = "0.5";
-    inp.dataset.band = String(i);
-    inp.value = String(fxState.bands[i] || 0);
     const out = document.createElement("output");
     const v = fxState.bands[i] || 0;
     out.textContent = (v > 0 ? "+" : "") + v;
+    hd.append(span, out);
+    const inp = document.createElement("input");
+    inp.type = "range"; inp.min = "-12"; inp.max = "12"; inp.step = "0.5";
+    inp.dataset.band = String(i);
+    inp.value = String(v);
     inp.addEventListener("input", () => {
-      const val = parseFloat(inp.value);
-      fxState.bands[i] = val;
-      out.textContent = (val > 0 ? "+" : "") + val;
-      saveFxState();
-      drawEqCurve();
-      applyAudioFx();
+      setUserBand(i, parseFloat(inp.value));
     });
-    l.append(span, inp, out);
+    l.append(hd, inp);
     host.append(l);
   });
 }
@@ -2642,7 +2667,8 @@ function drawEqCurve() {
   }
   // curve = sum of active filters (+ boost as flat offset)
   const filters = activeEqFilters();
-  const boostDb = fxState.enabled ? Math.min(18, Math.max(0, fxState.boost || 0)) : 0;
+  // Boost is a separate gain stage — NOT part of the EQ curve, so 0 dB stays centred
+  // and the flat line sits exactly on the band points.
   ctx.strokeStyle = "#a875ff";
   ctx.lineWidth = 2;
   ctx.shadowColor = "rgba(160,107,255,0.5)";
@@ -2651,7 +2677,7 @@ function drawEqCurve() {
   const steps = 140;
   for (let i = 0; i <= steps; i++) {
     const f = Math.pow(10, lo + (hi - lo) * (i / steps));
-    let db = boostDb;
+    let db = 0;
     for (const fl of filters) db += biquadDbAt(fl.type, fl.f0, fl.q, fl.g, f);
     const x = xOf(f), y = yOf(Math.max(-18, Math.min(18, db)));
     if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
@@ -2666,6 +2692,47 @@ function drawEqCurve() {
       ctx.beginPath(); ctx.arc(x, yOf(fxState.bands[i] || 0), 3, 0, 7); ctx.fill();
     }
   }
+// Drag the band points directly on the EQ graph
+(function initEqCurveDrag() {
+  const cv = $("#eqCurve");
+  if (!cv) return;
+  let dragIdx = -1;
+  const pad = 8, lo = Math.log10(20), hi = Math.log10(20000);
+  const xOf = f => pad + (Math.log10(f) - lo) / (hi - lo) * (cv.width - 2 * pad);
+  const yOf = db => cv.height / 2 - (db / 18) * (cv.height / 2 - 14);
+  const yToDb = y => {
+    const ampY = cv.height / 2 - 14;
+    const db = -((y - cv.height / 2) / ampY) * 18;
+    return Math.max(-12, Math.min(12, Math.round(db * 2) / 2));
+  };
+  const pt = e => {
+    const r = cv.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * (cv.width / r.width), y: (e.clientY - r.top) * (cv.height / r.height) };
+  };
+  cv.addEventListener("pointerdown", e => {
+    if (!nerdEq) return;
+    const p = pt(e);
+    let best = -1, bd = 1e9;
+    for (let i = 0; i < EQ_BAND_HZ.length; i++) {
+      const dx = Math.abs(p.x - xOf(EQ_BAND_HZ[i]));
+      const dy = Math.abs(p.y - yOf(fxState.bands[i] || 0));
+      const d = dx + dy * 0.5;
+      if (dx < 40 && d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) return;
+    dragIdx = best;
+    setUserBand(dragIdx, yToDb(p.y));
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+  });
+  cv.addEventListener("pointermove", e => {
+    if (dragIdx < 0) return;
+    setUserBand(dragIdx, yToDb(pt(e).y));
+  });
+  const end = () => { dragIdx = -1; };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+})();
 }
 
 audio.addEventListener("play", () => { if (fxState.enabled || fxState.rg || fxState.viz) applyAudioFx(); });

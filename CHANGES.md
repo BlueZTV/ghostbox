@@ -1,3 +1,7 @@
+# GhostBox 0.4.31
+
+- Nerd EQ polish: EQ presets (Flat/Warm Bass/Voice/Night/Crisp) now carry 10-band curves too and apply them in nerd mode; band points are draggable directly on the response graph; the graph baseline is centred again (boost is kept out of the EQ curve) so flat 0 dB aligns with the band points; preset "User EQ" renamed "User"; preset buttons stay on one line, band label+value share one line. Service worker v37.
+
 # GhostBox 0.4.30
 
 - **Nerd EQ** (Tools menu toggle, per-device like creator icons): reveals a 10-band graphic EQ (32 Hz–16 kHz peaking bands, ±12 dB) in the Audio FX pane with a live purple frequency-response curve (pure-JS biquad math, plus grid + band markers). The 3-band sliders hide while nerd mode is on; the 10-band stage takes over the audio chain. Bands auto-save per device. Service worker v36.

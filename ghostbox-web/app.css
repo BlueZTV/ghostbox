@@ -3597,7 +3597,15 @@ button.danger { color: #ff7b9c; border-color: rgba(255,123,156,.45); }
 .eq-curve { width: 100%; height: 110px; display: block; background: #07060b; border: 1px solid var(--acc-ring); border-radius: 8px; margin: 6px 0; }
 .fx-bands { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px 10px; }
 .fx-band { display: flex; flex-direction: column; gap: 2px; }
-.fx-band > span { font-size: 9px; color: var(--dim); letter-spacing: 0.4px; }
+.fx-band .bl span { font-size: 9px; color: var(--dim); letter-spacing: 0.4px; }
 .fx-band input[type="range"] { width: 100%; height: 16px; accent-color: var(--acc); }
 .fx-band output { font-size: 9px; color: var(--acc-hi); }
 .fx-nerd-foot { margin-top: 6px; font-size: 10px; color: var(--dim); }
+
+/* one-line controls */
+#fxPresets { flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+#fxPresets::-webkit-scrollbar { display: none; }
+#fxPresets .mini { padding: 0 6px; font-size: 10px; min-height: 26px; white-space: nowrap; letter-spacing: 0.02em; }
+.fx-band .bl { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; }
+.fx-band .bl span { font-size: 9px; color: var(--dim); letter-spacing: 0.4px; }
+.eq-curve { cursor: ns-resize; touch-action: none; }
