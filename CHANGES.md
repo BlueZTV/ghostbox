@@ -1,3 +1,7 @@
+# GhostBox 0.4.33
+
+- All popup dialogs (History, Backup/Restore, Add Creator, Playlist, Smart Playlist, Sync, Tag Manager, Stats, Command palette, Keys) now close when you click/tap the dimmed backdrop outside the card — same as the Now Playing sheet. Clicks inside the card still do nothing. Service worker v39.
+
 # GhostBox 0.4.32
 
 - Card actions decluttered: the two download controls ("↓ Offline" + MP3 arrow) are now one ↓ button that opens a small menu — "Download MP3" or "Save offline" (flips to "Remove offline copy" once saved). Same menu on mobile; closes on outside tap/Escape. Service worker v38.

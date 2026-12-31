@@ -4226,3 +4226,13 @@ function renderHeatmap(days) {
     if (r.ok) { const d = await r.json(); listenDays = (d && d.days) || {}; }
   } catch (e) {}
 })();
+
+// ---- All <dialog> popups close when clicking the backdrop outside the card ----
+// (same feel as the Now Playing sheet, which closes on its #npBackdrop click)
+document.querySelectorAll("dialog").forEach(dlg => {
+  dlg.addEventListener("click", e => {
+    if (e.target !== dlg) return;
+    const r = dlg.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close();
+  });
+});
