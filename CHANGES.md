@@ -1,3 +1,7 @@
+# GhostBox 0.4.22
+
+- Cover-art check tightened: an MP3 counts as having art only when the APIC picture is at least 10 KB (a few-hundred-byte frame is a broken embed and is repaired on the next import).
+
 # GhostBox 0.4.21
 
 - Cache-bust the app icon URLs (`?v=2` on the icon links, manifest icons and service-worker precache, SW v29) so browsers that cached the old icon fetch the new centred one.

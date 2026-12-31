@@ -368,7 +368,8 @@ fn count_mp3(dir: &Path) -> usize {
 
 fn mp3_has_cover(p: &Path) -> bool {
     id3::Tag::read_from_path(p)
-        .map(|t| t.pictures().any(|pic| pic.data.len() > 500))
+        // real covers are tens of KB; a few-hundred-byte APIC is a broken embed
+        .map(|t| t.pictures().any(|pic| pic.data.len() >= 10_000))
         .unwrap_or(false)
 }
 
