@@ -1,3 +1,7 @@
+# GhostBox 0.4.28
+
+- Back follows the usual player rule: past 5 s into the track it restarts the current track; pressed within the first 5 s it goes to the previous track. Service worker v33.
+
 # GhostBox 0.4.27
 
 - Back now goes to the previous track: the player keeps a session play history (up to 100 entries) and the Back button / lock-screen previous-track steps backwards through it; with no earlier track it restarts the current one as before. Service worker v32.

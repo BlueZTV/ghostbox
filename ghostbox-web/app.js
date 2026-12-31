@@ -1077,6 +1077,13 @@ bindScrubber($("#npProgWrap"));
 
 // ---- queue / next / repeat / shuffle
 function prevTrack() {
+  // standard player rule: past 5 s -> restart the current track first,
+  // within the first 5 s -> step back to the previous track
+  if (audio.currentTime > 5) {
+    audio.currentTime = 0;
+    updateProgressUI();
+    return;
+  }
   for (let i = navPos - 1; i >= 0; i--) {
     const x = byId.get(navHist[i]);
     if (x && (!cur || x.id !== cur.id)) {
