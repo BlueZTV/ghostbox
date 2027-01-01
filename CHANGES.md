@@ -1,3 +1,7 @@
+# GhostBox 0.7.2
+
+- tinyasr-helper now locates ffmpeg reliably on Windows: `CAPTIONS_FFMPEG` env override, then an `ffmpeg.exe`/`ffmpeg` sitting next to the helper, then PATH. Fixes "ffmpeg spawn: program not found" when the helper is run outside a terminal that has ffmpeg on PATH. README notes the requirement.
+
 # GhostBox 0.7.1
 
 - **Bulk transcription from a faster machine** (e.g. Windows 11): new `GET /api/captions/pending?limit=N` and `POST /api/captions` (stored only if the file mtime still matches). Ships `tools/captions-bulk.ps1` (Windows PowerShell) and `tools/captions-bulk.py` (macOS/Linux) runners, plus a prebuilt `tinyasr-helper.exe` attached to the release; README explains the workflow. The Pi worker can stay on or off.

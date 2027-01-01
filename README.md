@@ -197,7 +197,8 @@ Search inside what was said, and read along in Now Playing. GhostBox does **not*
 
 1. Download the tinyasr model files (`models/en-es-it-pt.tzf.gz`, `models/tinypar.tpar.gz`, `models/silero_vad.onnx.gz` from that repository) and `gunzip` them into one folder, for example `~/.config/ghostbox/models/`.
 2. Build the helper in this repo: `cargo build --release --manifest-path tools/tinyasr-helper/Cargo.toml` (Cargo fetches the tinyasr crate from GitHub).
-3. Start GhostBox with `GHOSTBOX_CAPTIONS_CMD=/path/to/tinyasr-helper` and `CAPTIONS_MODELS_DIR=/path/to/models`. Optional: `CAPTIONS_THREADS` (default 3), `CAPTIONS_BEAM` (default 4).
+3. The helper needs `ffmpeg` on PATH (or set `CAPTIONS_FFMPEG=/path/to/ffmpeg`, or drop `ffmpeg`/`ffmpeg.exe` next to the helper).
+4. Start GhostBox with `GHOSTBOX_CAPTIONS_CMD=/path/to/tinyasr-helper` and `CAPTIONS_MODELS_DIR=/path/to/models`. Optional: `CAPTIONS_THREADS` (default 3), `CAPTIONS_BEAM` (default 4).
 
 The server then transcribes one file at a time in the background at low priority: newest files first, files over an hour last. On a Raspberry Pi 4 that is roughly 3 to 5 times realtime, so a 1200-hour library is a slow overnight/weekend job; a desktop is far faster. Turn the viewer on with **Captions: On** in Now Playing; transcript matches appear under the search bar as "In captions" and jump to the matching timestamp. Everything runs locally; no audio leaves your machine.
 

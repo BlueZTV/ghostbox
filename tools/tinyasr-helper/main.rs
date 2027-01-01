@@ -67,7 +67,31 @@ fn main() {
     }
     m.set_threads(threads);
 
-    let mut child = match Command::new("ffmpeg")
+    // ffmpeg: env override, then a copy next to this exe, then PATH.
+    let ffmpeg = {
+        let mut found = None;
+        if let Ok(p) = std::env::var("CAPTIONS_FFMPEG") {
+            let p = p.trim().to_string();
+            if !p.is_empty() {
+                found = Some(p);
+            }
+        }
+        if found.is_none() {
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(dir) = exe.parent() {
+                    for name in ["ffmpeg.exe", "ffmpeg"] {
+                        let c = dir.join(name);
+                        if c.is_file() {
+                            found = Some(c.to_string_lossy().to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        found.unwrap_or_else(|| "ffmpeg".to_string())
+    };
+    let mut child = match Command::new(&ffmpeg)
         .args(["-v", "error", "-nostdin", "-i", audio, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
