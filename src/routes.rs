@@ -102,7 +102,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/fav", get(api_fav))
         .route("/api/rate", get(api_rate))
         .route("/api/dj", get(api_dj))
-        .route("/api/captions", get(api_captions))
+        .route("/api/captions", get(api_captions).post(api_captions_post))
+        .route("/api/captions/pending", get(api_captions_pending))
         .route("/api/capsearch", get(api_capsearch))
         .route("/api/history", get(api_history).post(api_history_post))
         .route("/api/backup", get(api_backup_get).post(api_backup_post))
@@ -1138,6 +1139,95 @@ async fn api_capsearch(State(st): State<AppState>, Query(q): Query<CapSearchQuer
     let limit = q.limit.unwrap_or(12).clamp(1, 50);
     let hits = st.db.caption_search(query, limit);
     json_no_cache(json!({"ok": true, "hits": hits}))
+}
+
+#[derive(Deserialize)]
+struct CaptionPostBody {
+    id: Option<String>,
+    mtime: Option<i64>,
+    /// Raw helper output: {"segments":[{"s":..,"e":..,"t":".."}]} (or a bare segments array)
+    segments: Option<Value>,
+}
+
+fn parse_caption_segments(v: Option<&Value>) -> Vec<(f64, f64, String)> {
+    let arr = match v {
+        Some(Value::Array(a)) => Some(a.clone()),
+        Some(obj) => obj.get("segments").and_then(|s| s.as_array()).cloned(),
+        None => None,
+    };
+    let mut segs = Vec::new();
+    for s in arr.unwrap_or_default() {
+        let a = s.get("s").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let b = s.get("e").and_then(|x| x.as_f64()).unwrap_or(a);
+        let t = s
+            .get("t")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !t.is_empty() {
+            segs.push((a, b, t));
+        }
+    }
+    segs
+}
+
+/// Accept captions produced elsewhere (e.g. a faster Windows/Linux worker pulling
+/// GET /api/captions/pending and POSTing results back).
+async fn api_captions_post(
+    State(st): State<AppState>,
+    body: Option<Json<CaptionPostBody>>,
+) -> Response {
+    let Some(b) = body.map(|b| b.0) else {
+        return json_no_cache(json!({"ok": false, "error": "no body"}));
+    };
+    let id = b.id.unwrap_or_default();
+    let Some(_item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let cur_mtime = st.db.file_mtime(&id).unwrap_or(0);
+    let given = b.mtime.unwrap_or(-1);
+    if given != cur_mtime {
+        return json_no_cache(json!({"ok": false, "error": "mtime mismatch", "mtime": cur_mtime}));
+    }
+    let segs = parse_caption_segments(b.segments.as_ref());
+    if segs.is_empty() {
+        return json_no_cache(json!({"ok": false, "error": "no segments"}));
+    }
+    let n = segs.len();
+    st.db.caption_set(&id, cur_mtime, &segs);
+    json_no_cache(json!({
+        "ok": true,
+        "stored": n,
+        "left": st.db.caption_pending_count(),
+    }))
+}
+
+async fn api_captions_pending(
+    State(st): State<AppState>,
+    Query(q): Query<CapSearchQuery>,
+) -> Response {
+    // reuse limit parsing: CapSearchQuery has q + limit
+    let limit = q.limit.unwrap_or(25).clamp(1, 200);
+    let list = st.db.caption_pending_list(limit);
+    let items: Vec<Value> = list
+        .into_iter()
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "mtime": p.mtime,
+                "title": p.title,
+                "creator": p.creator,
+                "series": p.series,
+            })
+        })
+        .collect();
+    json_no_cache(json!({
+        "ok": true,
+        "left": st.db.caption_pending_count(),
+        "enabled": crate::captions::enabled(),
+        "items": items,
+    }))
 }
 
 #[derive(Clone, Serialize, Deserialize)]

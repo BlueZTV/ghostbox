@@ -1,3 +1,8 @@
+# GhostBox 0.7.1
+
+- **Bulk transcription from a faster machine** (e.g. Windows 11): new `GET /api/captions/pending?limit=N` and `POST /api/captions` (stored only if the file mtime still matches). Ships `tools/captions-bulk.ps1` (Windows PowerShell) and `tools/captions-bulk.py` (macOS/Linux) runners, plus a prebuilt `tinyasr-helper.exe` attached to the release; README explains the workflow. The Pi worker can stay on or off.
+- Helper release profile now uses `panic = "abort"` (smaller/faster binary).
+
 # GhostBox 0.7.0
 
 - **Captions (optional, bring your own tinyasr)**: the server runs an external transcription helper one file at a time in the background (newest first, files over an hour last, low CPU priority) and stores sentence segments in SQLite. New endpoints: `GET /api/captions?id=` (segments + ready flag) and `GET /api/capsearch?q=` (transcript search). Player: a Captions toggle in Now Playing shows the current line with prev/next (click to seek); typing in the search box shows "In captions" hits that jump straight to the moment. Off by default: set `GHOSTBOX_CAPTIONS_CMD` (plus `CAPTIONS_MODELS_DIR`) to the bundled `tools/tinyasr-helper` crate you build yourself after downloading the tinyasr models, per the README. Nothing is transcribed or sent anywhere without that.

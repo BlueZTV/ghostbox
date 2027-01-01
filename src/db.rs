@@ -213,6 +213,59 @@ impl Db {
     // ---- Captions (optional transcript pipeline) ----
 
     /// Newest file whose mtime differs from its stored caption mtime (or has none).
+    pub fn caption_pending_count(&self) -> i64 {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM files f LEFT JOIN captions_done c ON c.id = f.id
+                 WHERE c.id IS NULL OR c.mtime IS NULL OR c.mtime != COALESCE(f.mtime, 0)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0)
+        })
+    }
+
+    /// The first `limit` files still awaiting captions (same order as the worker).
+    pub fn caption_pending_list(&self, limit: i64) -> Vec<PendingCaption> {
+        self.with_conn(|conn| {
+            let mut out = Vec::new();
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT f.id, f.path, COALESCE(f.mtime, 0), COALESCE(f.title, ''), COALESCE(f.creator, ''), COALESCE(f.series, '')
+                 FROM files f LEFT JOIN captions_done c ON c.id = f.id
+                 WHERE c.id IS NULL OR c.mtime IS NULL OR c.mtime != COALESCE(f.mtime, 0)
+                 ORDER BY (COALESCE(f.dur, 0) > 3600) ASC, COALESCE(f.mtime, 0) DESC LIMIT ?1",
+            ) else {
+                return out;
+            };
+            let rows = stmt.query_map(params![limit], |r| {
+                Ok(PendingCaption {
+                    id: r.get(0)?,
+                    path: r.get(1)?,
+                    mtime: r.get(2)?,
+                    title: r.get(3)?,
+                    creator: r.get(4)?,
+                    series: r.get(5)?,
+                })
+            });
+            if let Ok(it) = rows {
+                out = it.filter_map(|r| r.ok()).collect();
+            }
+            out
+        })
+    }
+
+    pub fn file_mtime(&self, id: &str) -> Option<i64> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT COALESCE(mtime, 0) FROM files WHERE id=?1",
+                params![id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .unwrap_or(None)
+        })
+    }
+
     pub fn caption_next_pending(&self) -> Option<PendingCaption> {
         self.with_conn(|conn| {
             conn.query_row(

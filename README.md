@@ -201,6 +201,21 @@ Search inside what was said, and read along in Now Playing. GhostBox does **not*
 
 The server then transcribes one file at a time in the background at low priority: newest files first, files over an hour last. On a Raspberry Pi 4 that is roughly 3 to 5 times realtime, so a 1200-hour library is a slow overnight/weekend job; a desktop is far faster. Turn the viewer on with **Captions: On** in Now Playing; transcript matches appear under the search bar as "In captions" and jump to the matching timestamp. Everything runs locally; no audio leaves your machine.
 
+### Bulk-transcribe on a faster computer (e.g. Windows)
+
+The server queues the backlog and accepts captions produced elsewhere, so a laptop can push through the whole library much quicker than the Pi:
+
+- `GET /api/captions/pending?limit=N` lists files still needing captions (id, mtime, title, creator, series).
+- `POST /api/captions` with `{"id","mtime","segments":[{"s","e","t"}]}` stores the result (the mtime must still match the file; stale results are refused).
+
+Two ready-made runners are in `tools/`: `captions-bulk.ps1` for Windows 11 PowerShell and `captions-bulk.py` for macOS/Linux. On Windows, grab `tinyasr-helper.exe` from the GitHub release (or build `tools/tinyasr-helper`), put the gunzipped models in a `models` folder next to it, then:
+
+```powershell
+.\tools\captions-bulk.ps1 -Server http://192.168.1.140:10112 -Helper .\tinyasr-helper.exe -Models .\models
+```
+
+It pulls a batch, downloads each file over LAN, transcribes locally and posts the segments back; run it from anywhere that can reach the server (LAN works without a browser login; remote access through Cloudflare Access would need a browser session). The Pi's own worker can stay on or off: set `GHOSTBOX_CAPTIONS_CMD` only when you want the Pi to keep going overnight. On a modern laptop expect 30-150x realtime, so the whole 1,600-hour library is an evening's job.
+
 ## Privacy
 
 GhostBox is built to keep everything on your own machine:
