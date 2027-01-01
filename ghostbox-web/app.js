@@ -904,7 +904,7 @@ function seekBy(deltaSec) {
 }
 $("#npBack15").onclick = () => seekBy(-15);
 $("#npFwd30").onclick = () => seekBy(30);
-$("#npPrev").onclick = () => { audio.currentTime = 0; updateProgressUI(); };
+$("#npPrev").onclick = () => prevTrack();
 $("#npPlay").onclick = () => { if (audio.paused) audio.play(); else audio.pause(); };
 $("#npNext").onclick = () => $("#nextb").click();
 $("#npShuf").onclick = () => $("#shufb").click();

@@ -1,3 +1,7 @@
+# GhostBox 0.7.7
+
+- Back/previous in the Now Playing sheet now uses the same rule as the mini-player: past 5 seconds it restarts the current track, within the first 5 seconds it goes to the previous track in session history. (It was still hard-wired to restart.) Media Session previous, swipe-right and the 5 s rule unchanged. Service worker v53.
+
 # GhostBox 0.7.6
 
 - Captions tab has no separate on/off toggle: opening the Captions tab in More Controls is the signal (captions load and show immediately), leaving the tab or closing Now Playing turns them off. Service worker v51.
