@@ -1,3 +1,9 @@
+# GhostBox 0.8.0
+
+- **Loop GIF is now a generic, optional feature**: place a GIF named `loop.gif` in the data directory (or the web directory) and a "Loop GIF" switch appears in Audio FX; GET /loop.gif serves it (404 when absent, and the switch stays hidden). No GIF is bundled.
+- **Spectrum overlay now sits above the GIF/art effects layer** (z-index 4 vs 3), so the spectrum bars draw on top of a Loop GIF.
+- Service worker v55.
+
 # GhostBox 0.7.8
 
 - **Seeking to the end no longer skips the track**: dragging the scrubber into the last 1.5 s used to fire "ended" and jump to the next track; it now parks just before the end on the current track (play from there restarts the track). Play/pause buttons share a togglePlay helper.

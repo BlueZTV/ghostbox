@@ -1529,6 +1529,7 @@ body.has-player .batch-bar { bottom: 108px; }
   width: 100%;
   height: 44px;
   pointer-events: none;
+  z-index: 4;
   background: linear-gradient(to top, rgba(7, 7, 9, 0.72), transparent);
 }
 .bm-ticks {
@@ -3708,3 +3709,17 @@ body.offline-mode #newbar, body.offline-mode #resumebar { opacity: 0.5; }
 .caphit .cap-snip { color: var(--mut); }
 
 .np-pane .capwrap { margin-top: 4px; }
+
+.np-spiral {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: inherit;
+}
+.np-gif {
+  object-fit: cover;
+  background: #050408;
+}

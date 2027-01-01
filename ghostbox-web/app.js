@@ -813,6 +813,7 @@ function openNowPlaying(on) {
     syncNowPlayingMeta();
     updateProgressUI();
   }
+  if (typeof syncGif === "function") syncGif();
 }
 
 const BASE_TITLE = document.title || "GhostBox";
@@ -2418,12 +2419,13 @@ let fxState = (() => {
     if (typeof parsed.boost !== "number" || !isFinite(parsed.boost)) parsed.boost = 0;
     parsed.boost = Math.min(18, Math.max(0, parsed.boost));
     parsed.spiral = !!parsed.spiral;
+    parsed.gif = !!parsed.gif;
     parsed.bands = (Array.isArray(parsed.bands) && parsed.bands.length === 10 && parsed.bands.every(Number.isFinite))
       ? parsed.bands.map(v => Math.min(12, Math.max(-12, v)))
       : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     return parsed;
   } catch (e) {
-    return { enabled: false, rg: false, viz: false, preset: "flat", bass: 0, mid: 0, treble: 0, boost: 0, user: { bass: 0, mid: 0, treble: 0 }, bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], spiral: false };
+    return { enabled: false, rg: false, viz: false, preset: "flat", bass: 0, mid: 0, treble: 0, boost: 0, user: { bass: 0, mid: 0, treble: 0 }, bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], spiral: false, gif: false };
   }
 })();
 
@@ -2537,6 +2539,24 @@ function applyAudioFx() {
 
   if ((fxState.viz || fxState.spiral) && !audio.paused) startViz();
   else stopViz();
+  syncGif();
+}
+
+function syncGif() {
+  const g = $("#npGif");
+  if (!g) return;
+  const on = !!(fxState.gif && npOpen);
+  if (on) {
+    if (g.hidden || g.dataset.on !== "1") {
+      g.src = "/loop.gif?t=" + Date.now();
+      g.dataset.on = "1";
+      g.hidden = false;
+    }
+  } else if (g.dataset.on === "1" || !g.hidden) {
+    g.hidden = true;
+    g.dataset.on = "0";
+    g.removeAttribute("src");
+  }
 }
 
 function stopViz() {
@@ -2589,6 +2609,8 @@ function syncFxUi() {
   $("#fxViz").checked = !!fxState.viz;
   const fsp = $("#fxSpiral");
   if (fsp) fsp.checked = !!fxState.spiral;
+  const fgi = $("#fxGif");
+  if (fgi) fgi.checked = !!fxState.gif;
   $("#eqBass").value = String(fxState.bass);
   $("#eqMid").value = String(fxState.mid);
   $("#eqTreble").value = String(fxState.treble);
@@ -2631,6 +2653,7 @@ function syncFxUi() {
 $("#fxEnable").onchange = e => { fxState.enabled = e.target.checked; saveFxState(); syncFxUi(); };
 $("#fxRg").onchange = e => { fxState.rg = e.target.checked; saveFxState(); syncFxUi(); };
 $("#fxViz").onchange = e => { fxState.viz = e.target.checked; saveFxState(); syncFxUi(); };
+if ($("#fxGif")) $("#fxGif").onchange = e => { fxState.gif = e.target.checked; saveFxState(); syncFxUi(); syncGif(); };
 $("#fxPresets").addEventListener("click", e => {
   const b = e.target.closest("[data-preset]");
   if (!b) return;
@@ -5009,3 +5032,9 @@ if ($("#caphits")) {
 setTimeout(() => { if (cur && captionsOn) loadCaptions(cur.id); }, 0);
 // close the captions tab state when the Now Playing sheet closes
 
+// Optional Loop GIF: show the Audio FX toggle only when /loop.gif is actually served
+// (a gif placed in the data directory or the web directory).
+fetch("/loop.gif", { method: "HEAD" }).then(r => {
+  const row = $("#fxGifRow");
+  if (row) row.hidden = !r.ok;
+}).catch(() => {});

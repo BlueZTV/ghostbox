@@ -89,6 +89,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/sw.js", get(static_sw).head(static_sw))
         .route("/icon-192.png", get(icon_192).head(icon_192))
+        .route("/loop.gif", get(static_loop_gif).head(static_loop_gif))
         .route("/icon-180.png", get(icon_180).head(icon_180))
         .route("/icon-512.png", get(icon_512).head(icon_512))
         .route("/api/index.json", get(api_index_json).head(api_index_json))
@@ -320,6 +321,38 @@ async fn placeholder_svg(method: Method, headers: HeaderMap) -> Response {
         method,
         &headers,
     )
+}
+
+async fn static_loop_gif(
+    State(st): State<AppState>,
+    method: Method,
+    _headers: HeaderMap,
+) -> Response {
+    // Optional user-supplied loop.gif: first in the data directory, then in the web directory.
+    let candidates = [
+        st.config.data_dir.join("loop.gif"),
+        st.config.web_dir.join("loop.gif"),
+    ];
+    let Some(path) = candidates.into_iter().find(|p| p.is_file()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(bytes) = tokio::fs::read(&path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let len = bytes.len();
+    let mut resp = Response::new(if method == Method::HEAD {
+        Body::empty()
+    } else {
+        Body::from(bytes)
+    });
+    let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/gif"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    h.insert(
+        header::CONTENT_LENGTH,
+        HeaderValue::from_str(&len.to_string()).unwrap_or(HeaderValue::from_static("0")),
+    );
+    resp
 }
 
 async fn icon_192(State(st): State<AppState>, method: Method, headers: HeaderMap) -> Response {
