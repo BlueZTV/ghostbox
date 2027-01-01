@@ -213,6 +213,8 @@
   <div id="samplesGrid" class="samples-grid"></div>
 </section>
 
+<div id="caphits" class="caphits" hidden></div>
+
 <main id="grid" aria-live="polite">
   <div class="skel-card" aria-hidden="true"><div class="skel-thumb"></div><div class="skel-lines"><div class="skel-bar w70"></div><div class="skel-bar w45"></div></div></div>
   <div class="skel-card" aria-hidden="true"><div class="skel-thumb"></div><div class="skel-lines"><div class="skel-bar w80"></div><div class="skel-bar w50"></div></div></div>
@@ -296,6 +298,15 @@
     </div>
 
     <!-- Collapsed-by-default grouped More Controls drawer -->
+    <div class="capwrap">
+      <button id="npCapBtn" class="mini" type="button" aria-pressed="false">Captions: Off</button>
+      <div id="capBox" class="cap-box" hidden>
+        <div id="capPrev" class="cap-prev"></div>
+        <div id="capCur" class="cap-cur"></div>
+        <div id="capNext" class="cap-next"></div>
+      </div>
+    </div>
+
     <div class="np-drawer">
       <button id="npMoreBtn" class="np-more-btn" type="button" aria-expanded="false" aria-controls="npMoreBody">
         <span id="npMoreChev" aria-hidden="true">▾</span>

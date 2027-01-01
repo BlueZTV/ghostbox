@@ -3692,3 +3692,14 @@ body.offline-mode #newbar, body.offline-mode #resumebar { opacity: 0.5; }
 .qclear:hover { color: var(--fg); background: var(--acc-dim); border-color: var(--acc-ring); }
 .qclear[hidden] { display: none; }
 #q:not(:placeholder-shown) ~ .kbd-hint { display: none; }
+
+/* Captions viewer + transcript search hits */
+.capwrap { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 2px 0 6px; }
+.cap-box { width: 100%; text-align: center; display: flex; flex-direction: column; gap: 2px; cursor: pointer; }
+.cap-prev, .cap-next { font-size: 11px; color: var(--mut); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cap-cur { font-size: 13px; line-height: 1.45; color: var(--fg); min-height: 1.4em; }
+.caphits { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; }
+.caphits-head { font: 600 10px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--acc-hi); margin: 2px 0; }
+.caphit { text-align: left; white-space: normal; height: auto; padding: 6px 9px; line-height: 1.35; }
+.caphit .cap-t { font: 600 10px/1 var(--mono); color: var(--acc-hi); margin-right: 4px; }
+.caphit .cap-snip { color: var(--mut); }

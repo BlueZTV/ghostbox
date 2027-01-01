@@ -102,6 +102,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/fav", get(api_fav))
         .route("/api/rate", get(api_rate))
         .route("/api/dj", get(api_dj))
+        .route("/api/captions", get(api_captions))
+        .route("/api/capsearch", get(api_capsearch))
         .route("/api/history", get(api_history).post(api_history_post))
         .route("/api/backup", get(api_backup_get).post(api_backup_post))
         .route("/api/play", get(api_play))
@@ -1099,6 +1101,43 @@ async fn security_headers(req: axum::extract::Request, next: axum::middleware::N
         );
     }
     resp
+}
+
+#[derive(Deserialize)]
+struct CaptionQuery {
+    id: Option<String>,
+}
+
+async fn api_captions(State(st): State<AppState>, Query(q): Query<CaptionQuery>) -> Response {
+    let id = q.id.unwrap_or_default();
+    if st.item_by_id(&id).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let segs = st.db.caption_get(&id);
+    let ready = st.db.caption_is_done(&id);
+    json_no_cache(json!({
+        "ok": true,
+        "ready": ready,
+        "enabled": crate::captions::enabled(),
+        "segs": segs,
+    }))
+}
+
+#[derive(Deserialize)]
+struct CapSearchQuery {
+    q: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn api_capsearch(State(st): State<AppState>, Query(q): Query<CapSearchQuery>) -> Response {
+    let query = q.q.unwrap_or_default();
+    let query = query.trim();
+    if query.chars().count() < 2 {
+        return json_no_cache(json!({"ok": true, "hits": []}));
+    }
+    let limit = q.limit.unwrap_or(12).clamp(1, 50);
+    let hits = st.db.caption_search(query, limit);
+    json_no_cache(json!({"ok": true, "hits": hits}))
 }
 
 #[derive(Clone, Serialize, Deserialize)]

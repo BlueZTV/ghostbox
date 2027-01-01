@@ -333,7 +333,7 @@ $("#activeFilters").addEventListener("click", e => {
   else if (k === "unplayed") { fUnplayed = false; }
   else if (k === "offline") { fOffline = false; }
   else if (k === "tag") { fTag = ""; }
-  else if (k === "q") { q = ""; $("#q").value = ""; syncQClear(); }
+  else if (k === "q") { q = ""; $("#q").value = ""; syncQClear(); syncCapHits(""); }
   else if (k === "pl") { plView = null; }
   else if (k === "sp") { spView = null; }
   shown = 0;
@@ -480,6 +480,7 @@ function clearAllFilters() {
   q = "";
   $("#q").value = "";
   syncQClear();
+  syncCapHits("");
   plView = null;
   spView = null;
   shown = 0;
@@ -945,6 +946,7 @@ function play(x, pos) {
 
   updateMediaSession(x);
   telStart(x);
+  loadCaptions(x.id);
 
   $("#ptitle").textContent = x.title;
   $("#psub").textContent = `${x.creator} · ${x.cat}`;
@@ -1461,6 +1463,7 @@ $("#q").addEventListener("input", e => {
     shown = 0;
     invalidateList();
     render(true);
+    syncCapHits(e.target.value);
   }, 110);
 });
 
@@ -4816,3 +4819,121 @@ setTimeout(() => { if (djMode) ensureDjModel(); syncSmartDLUI(); }, 0);
 setTimeout(runSmartDL, 45000);
 setInterval(runSmartDL, 1800000);
 setInterval(() => { if (djMode) ensureDjModel(); }, 21600000);
+
+// ============ Captions viewer + transcript search ============
+let captionsOn = (() => { try { return localStorage.getItem("gbcaps") === "1"; } catch (e) { return false; } })();
+let capSegs = [], capFor = null, capIdx = -1;
+function syncCapBtn() {
+  const b = $("#npCapBtn");
+  if (!b) return;
+  b.textContent = "Captions: " + (captionsOn ? "On" : "Off");
+  b.setAttribute("aria-pressed", captionsOn ? "true" : "false");
+  const box = $("#capBox");
+  if (box) box.hidden = !captionsOn;
+}
+async function loadCaptions(id) {
+  capFor = id || null;
+  capSegs = [];
+  capIdx = -1;
+  renderCaps();
+  if (!captionsOn || !id) return;
+  try {
+    const r = await fetch("/api/captions?id=" + encodeURIComponent(id));
+    if (!r.ok) { renderCaps(); return; }
+    const d = await r.json();
+    if (capFor !== id) return;
+    if (d && d.ok && Array.isArray(d.segs)) capSegs = d.segs;
+    renderCaps();
+  } catch (e) { renderCaps(); }
+}
+function renderCaps() {
+  const box = $("#capBox");
+  if (!box || box.hidden) return;
+  const curEl = $("#capCur"), prevEl = $("#capPrev"), nextEl = $("#capNext");
+  if (!capSegs.length) {
+    prevEl.textContent = ""; nextEl.textContent = "";
+    curEl.textContent = capFor ? "No captions yet for this track" : "";
+    box.dataset.idx = "-1";
+    return;
+  }
+  const t = audio.currentTime || 0;
+  let idx = capIdx;
+  if (idx < 0 || idx >= capSegs.length) idx = 0;
+  while (idx > 0 && t < capSegs[idx].s - 0.15) idx--;
+  while (idx < capSegs.length - 1 && t > capSegs[idx].e + 0.4) idx++;
+  capIdx = idx;
+  const cur = capSegs[idx];
+  prevEl.textContent = idx > 0 ? capSegs[idx - 1].t : "";
+  nextEl.textContent = idx + 1 < capSegs.length ? capSegs[idx + 1].t : "";
+  curEl.textContent = cur ? cur.t : "";
+  box.dataset.idx = String(idx);
+}
+function capSeek(off) {
+  const i = parseInt(($("#capBox") || {}).dataset ? $("#capBox").dataset.idx : "-1", 10);
+  const j = i + off;
+  if (!capSegs.length) return;
+  const seg = capSegs[Math.max(0, Math.min(capSegs.length - 1, j))];
+  if (seg) audio.currentTime = seg.s + 0.05;
+}
+if ($("#npCapBtn")) {
+  syncCapBtn();
+  $("#npCapBtn").onclick = () => {
+    captionsOn = !captionsOn;
+    try { localStorage.setItem("gbcaps", captionsOn ? "1" : "0"); } catch (e) {}
+    syncCapBtn();
+    if (captionsOn) loadCaptions(cur && cur.id);
+    else renderCaps();
+  };
+}
+if ($("#capBox")) {
+  $("#capBox").addEventListener("click", e => {
+    const t = e.target;
+    if (t && t.id === "capPrev") capSeek(-1);
+    else if (t && t.id === "capNext") capSeek(1);
+    else if (capSegs[capIdx]) audio.currentTime = capSegs[capIdx].s + 0.05;
+  });
+}
+audio.addEventListener("timeupdate", () => { if (captionsOn && !($("#capBox") || {}).hidden) renderCaps(); });
+
+// transcript hits under the search bar
+let capHitTimer = 0, capHitSeq = 0;
+function syncCapHits(query) {
+  const box = $("#caphits");
+  if (!box) return;
+  clearTimeout(capHitTimer);
+  const qv = (query || "").trim();
+  if (qv.length < 2) {
+    capHitSeq++;
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const seq = ++capHitSeq;
+  capHitTimer = setTimeout(async () => {
+    try {
+      const r = await fetch("/api/capsearch?q=" + encodeURIComponent(qv) + "&limit=12");
+      if (!r.ok) throw new Error("http");
+      const d = await r.json();
+      if (seq !== capHitSeq) return;
+      const hits = (d && d.hits) || [];
+      if (!hits.length) { box.hidden = true; box.innerHTML = ""; return; }
+      box.hidden = false;
+      box.innerHTML = `<div class="caphits-head">In captions · ${hits.length}</div>` + hits.map(h => {
+        const x = byId.get(h.id);
+        if (!x) return "";
+        return `<button type="button" class="chip caphit" data-capid="${h.id}" data-caps="${h.s}"><span class="cap-t">${fmt(h.s)}</span>${esc(x.title)} <span class="cap-snip">— ${esc(h.t)}</span></button>`;
+      }).join("");
+    } catch (e) {
+      if (seq === capHitSeq) { box.hidden = true; box.innerHTML = ""; }
+    }
+  }, 260);
+}
+if ($("#caphits")) {
+  $("#caphits").addEventListener("click", e => {
+    const b = e.target.closest(".caphit");
+    if (!b) return;
+    const x = byId.get(b.dataset.capid);
+    if (x) play(x, parseFloat(b.dataset.caps) || 0);
+  });
+}
+setTimeout(() => { if (cur && captionsOn) loadCaptions(cur.id); }, 0);

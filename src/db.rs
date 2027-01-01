@@ -7,6 +7,16 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+/// One file waiting for caption transcription.
+pub struct PendingCaption {
+    pub id: String,
+    pub path: String,
+    pub mtime: i64,
+    pub title: String,
+    pub creator: String,
+    pub series: String,
+}
+
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
@@ -79,6 +89,18 @@ impl Db {
             );
             CREATE INDEX IF NOT EXISTS idx_pe_ts ON playback_events(ts);
             CREATE INDEX IF NOT EXISTS idx_pe_id ON playback_events(id);
+            CREATE TABLE IF NOT EXISTS captions(
+              id TEXT NOT NULL,
+              seq INTEGER NOT NULL,
+              s REAL NOT NULL,
+              e REAL NOT NULL,
+              t TEXT NOT NULL,
+              PRIMARY KEY(id, seq)
+            );
+            CREATE TABLE IF NOT EXISTS captions_done(
+              id TEXT PRIMARY KEY,
+              mtime INTEGER
+            );
             ",
         )?;
         let _ = conn.execute("ALTER TABLE files ADD COLUMN rg_gain REAL", []);
@@ -183,6 +205,131 @@ impl Db {
             };
             if let Ok(v) = rows {
                 out = v;
+            }
+            out
+        })
+    }
+
+    // ---- Captions (optional transcript pipeline) ----
+
+    /// Newest file whose mtime differs from its stored caption mtime (or has none).
+    pub fn caption_next_pending(&self) -> Option<PendingCaption> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT f.id, f.path, COALESCE(f.mtime, 0), COALESCE(f.title, ''), COALESCE(f.creator, ''), COALESCE(f.series, '')
+                 FROM files f LEFT JOIN captions_done c ON c.id = f.id
+                 WHERE c.id IS NULL OR c.mtime IS NULL OR c.mtime != COALESCE(f.mtime, 0)
+                 ORDER BY (COALESCE(f.dur, 0) > 3600) ASC, COALESCE(f.mtime, 0) DESC LIMIT 1",
+                [],
+                |r| {
+                    Ok(PendingCaption {
+                        id: r.get(0)?,
+                        path: r.get(1)?,
+                        mtime: r.get(2)?,
+                        title: r.get(3)?,
+                        creator: r.get(4)?,
+                        series: r.get(5)?,
+                    })
+                },
+            )
+            .optional()
+            .unwrap_or(None)
+        })
+    }
+
+    /// Replace a file's caption segments and remember the mtime they were made from.
+    pub fn caption_set(&self, id: &str, mtime: i64, segs: &[(f64, f64, String)]) {
+        self.with_conn(|conn| {
+            let Ok(tx) = conn.transaction() else {
+                return;
+            };
+            let _ = tx.execute("DELETE FROM captions WHERE id=?1", params![id]);
+            if let Ok(mut stmt) =
+                tx.prepare("INSERT INTO captions(id, seq, s, e, t) VALUES(?1, ?2, ?3, ?4, ?5)")
+            {
+                for (i, (s, e, t)) in segs.iter().enumerate() {
+                    let _ = stmt.execute(params![id, i as i64, s, e, t]);
+                }
+            }
+            let _ = tx.execute(
+                "INSERT INTO captions_done(id, mtime) VALUES(?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET mtime=excluded.mtime",
+                params![id, mtime],
+            );
+            let _ = tx.commit();
+        });
+    }
+
+    pub fn caption_mark_done(&self, id: &str, mtime: i64) {
+        self.with_conn(|conn| {
+            let _ = conn.execute(
+                "INSERT INTO captions_done(id, mtime) VALUES(?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET mtime=excluded.mtime",
+                params![id, mtime],
+            );
+        });
+    }
+
+    pub fn caption_is_done(&self, id: &str) -> bool {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT 1 FROM captions_done WHERE id=?1",
+                params![id],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+        })
+    }
+
+    pub fn caption_get(&self, id: &str) -> Vec<serde_json::Value> {
+        self.with_conn(|conn| {
+            let mut out = Vec::new();
+            let Ok(mut stmt) =
+                conn.prepare("SELECT s, e, t FROM captions WHERE id=?1 ORDER BY seq ASC")
+            else {
+                return out;
+            };
+            let rows = stmt.query_map(params![id], |r| {
+                Ok(serde_json::json!({
+                    "s": r.get::<_, f64>(0)?,
+                    "e": r.get::<_, f64>(1)?,
+                    "t": r.get::<_, String>(2)?,
+                }))
+            });
+            if let Ok(it) = rows {
+                out = it.filter_map(|r| r.ok()).collect();
+            }
+            out
+        })
+    }
+
+    /// Case-insensitive substring search over caption segments.
+    pub fn caption_search(&self, q: &str, limit: i64) -> Vec<serde_json::Value> {
+        let esc = q
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pat = format!("%{esc}%");
+        self.with_conn(|conn| {
+            let mut out = Vec::new();
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT id, s, e, t FROM captions WHERE t LIKE ?1 ESCAPE '\\' ORDER BY e DESC LIMIT ?2",
+            ) else {
+                return out;
+            };
+            let rows = stmt.query_map(params![pat, limit], |r| {
+                Ok(serde_json::json!({
+                    "id": r.get::<_, String>(0)?,
+                    "s": r.get::<_, f64>(1)?,
+                    "e": r.get::<_, f64>(2)?,
+                    "t": r.get::<_, String>(3)?,
+                }))
+            });
+            if let Ok(it) = rows {
+                out = it.filter_map(|r| r.ok()).collect();
             }
             out
         })

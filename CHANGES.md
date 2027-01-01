@@ -1,3 +1,8 @@
+# GhostBox 0.7.0
+
+- **Captions (optional, bring your own tinyasr)**: the server runs an external transcription helper one file at a time in the background (newest first, files over an hour last, low CPU priority) and stores sentence segments in SQLite. New endpoints: `GET /api/captions?id=` (segments + ready flag) and `GET /api/capsearch?q=` (transcript search). Player: a Captions toggle in Now Playing shows the current line with prev/next (click to seek); typing in the search box shows "In captions" hits that jump straight to the moment. Off by default: set `GHOSTBOX_CAPTIONS_CMD` (plus `CAPTIONS_MODELS_DIR`) to the bundled `tools/tinyasr-helper` crate you build yourself after downloading the tinyasr models, per the README. Nothing is transcribed or sent anywhere without that.
+- Service worker v48.
+
 # GhostBox 0.6.3
 
 - One-click clear: a small × sits inside the right end of the search bar whenever there is text; clicking it empties the search and restores the list (the "/" shortcut hint hides while typing). Service worker v47.

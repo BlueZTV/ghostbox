@@ -49,6 +49,7 @@ async fn main() {
     if config.enable_bg_workers {
         spawn_bg_workers(state.clone());
         spawn_backup_worker(state.clone());
+        ghostbox::captions::spawn_captions_worker(db.clone());
     }
 
     let app = build_router(state);

@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod captions;
 pub mod config;
 pub mod db;
 pub mod import;
