@@ -1,3 +1,7 @@
+# GhostBox 0.7.6
+
+- Captions tab has no separate on/off toggle: opening the Captions tab in More Controls is the signal (captions load and show immediately), leaving the tab or closing Now Playing turns them off. Service worker v51.
+
 # GhostBox 0.7.5
 
 - Captions moved into the More Controls drawer as a fourth tab (Clips & Loops · Audio FX · Track · Captions) instead of sitting above it: the Captions: Off/On toggle and the previous/current/next line box live there now. Service worker v50.

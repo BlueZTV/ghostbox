@@ -946,7 +946,7 @@ function play(x, pos) {
 
   updateMediaSession(x);
   telStart(x);
-  loadCaptions(x.id);
+  if (captionsOn) loadCaptions(x.id); else { capFor = null; capSegs = []; }
 
   $("#ptitle").textContent = x.title;
   $("#psub").textContent = `${x.creator} · ${x.cat}`;
@@ -3848,7 +3848,8 @@ $("#chainLoopBtn").onclick = () => { chainLoop = !chainLoop; syncChainUi(); show
     if (which === "markers") renderNpMarkers();
     if (which === "fx") syncFxUi();
     if (which === "track") { renderNpTags(); syncOfflineBtn(); syncBtns(); }
-    if (which === "caps") { syncCapBtn(); if (captionsOn) loadCaptions(cur && cur.id); }
+    captionsOn = (which === "caps");
+    if (captionsOn) loadCaptions(cur && cur.id);
   }
   $("#tabMarkers").onclick = () => selectNpTab3("markers");
   $("#tabFx").onclick = () => selectNpTab3("fx");
@@ -3859,6 +3860,7 @@ $("#chainLoopBtn").onclick = () => { chainLoop = !chainLoop; syncChainUi(); show
   const _origOpenNP = openNowPlaying;
   openNowPlaying = function(on) {
     if (on) setNpMore(false);
+    if (!on) captionsOn = false; // sheet closed: captions go with the Captions tab
     _origOpenNP(on);
   };
 })();
@@ -4824,22 +4826,16 @@ setInterval(runSmartDL, 1800000);
 setInterval(() => { if (djMode) ensureDjModel(); }, 21600000);
 
 // ============ Captions viewer + transcript search ============
-let captionsOn = (() => { try { return localStorage.getItem("gbcaps") === "1"; } catch (e) { return false; } })();
+// Captions are on exactly while the Captions tab of More Controls is open —
+// opening the tab is the "yes, captions" signal, so there is no separate toggle.
+let captionsOn = false;
 let capSegs = [], capFor = null, capIdx = -1;
-function syncCapBtn() {
-  const b = $("#npCapBtn");
-  if (!b) return;
-  b.textContent = "Captions: " + (captionsOn ? "On" : "Off");
-  b.setAttribute("aria-pressed", captionsOn ? "true" : "false");
-  const box = $("#capBox");
-  if (box) box.hidden = !captionsOn;
-}
 async function loadCaptions(id) {
   capFor = id || null;
   capSegs = [];
   capIdx = -1;
   renderCaps();
-  if (!captionsOn || !id) return;
+  if (!id) return;
   try {
     const r = await fetch("/api/captions?id=" + encodeURIComponent(id));
     if (!r.ok) { renderCaps(); return; }
@@ -4878,16 +4874,6 @@ function capSeek(off) {
   const seg = capSegs[Math.max(0, Math.min(capSegs.length - 1, j))];
   if (seg) audio.currentTime = seg.s + 0.05;
 }
-if ($("#npCapBtn")) {
-  syncCapBtn();
-  $("#npCapBtn").onclick = () => {
-    captionsOn = !captionsOn;
-    try { localStorage.setItem("gbcaps", captionsOn ? "1" : "0"); } catch (e) {}
-    syncCapBtn();
-    if (captionsOn) loadCaptions(cur && cur.id);
-    else renderCaps();
-  };
-}
 if ($("#capBox")) {
   $("#capBox").addEventListener("click", e => {
     const t = e.target;
@@ -4896,7 +4882,7 @@ if ($("#capBox")) {
     else if (capSegs[capIdx]) audio.currentTime = capSegs[capIdx].s + 0.05;
   });
 }
-audio.addEventListener("timeupdate", () => { if (captionsOn && !($("#capBox") || {}).hidden) renderCaps(); });
+audio.addEventListener("timeupdate", () => { if (captionsOn) renderCaps(); });
 
 // transcript hits under the search bar
 let capHitTimer = 0, capHitSeq = 0;
@@ -4940,3 +4926,5 @@ if ($("#caphits")) {
   });
 }
 setTimeout(() => { if (cur && captionsOn) loadCaptions(cur.id); }, 0);
+// close the captions tab state when the Now Playing sheet closes
+
