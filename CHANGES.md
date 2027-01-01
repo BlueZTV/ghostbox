@@ -1,3 +1,10 @@
+# GhostBox 0.7.8
+
+- **Seeking to the end no longer skips the track**: dragging the scrubber into the last 1.5 s used to fire "ended" and jump to the next track; it now parks just before the end on the current track (play from there restarts the track). Play/pause buttons share a togglePlay helper.
+- **Keyboard shortcuts no longer steal letters from text fields**: typing "l" (or "n") in a bookmark/sample/tag/search label used to trigger the A-B loop shortcut while Now Playing was open. Inputs now swallow shortcuts; Escape leaves the field without closing the sheet.
+- **Richer local playback telemetry** (still batched, offline-queued, never leaves the server): listened-seconds heatmap per 10 s bucket on each play, seek direction (from/to/dir), how a track started (`via`: manual/next/auto/back/playall/roulette/captions), previous track id, session id/index/gap, visibility, DJ flag, position at thumbs/came time, and search queries. Storage stays in `playback_events` meta JSON.
+- Service worker v54.
+
 # GhostBox 0.7.7
 
 - Back/previous in the Now Playing sheet now uses the same rule as the mini-player: past 5 seconds it restarts the current track, within the first 5 seconds it goes to the previous track in session history. (It was still hard-wired to restart.) Media Session previous, swipe-right and the 5 s rule unchanged. Service worker v53.

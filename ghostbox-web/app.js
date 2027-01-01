@@ -42,6 +42,7 @@ let lastLocalProgSave = 0;
 let pendingSeekId = null;
 let pendingSeekPos = 0;
 let scrubActive = false;
+let endHoldArmed = false; // seek parked at the end: don't auto-advance
 
 // Per-card playback progress map: id -> { pos, dur, done }
 let progMap = (() => {
@@ -905,7 +906,7 @@ function seekBy(deltaSec) {
 $("#npBack15").onclick = () => seekBy(-15);
 $("#npFwd30").onclick = () => seekBy(30);
 $("#npPrev").onclick = () => prevTrack();
-$("#npPlay").onclick = () => { if (audio.paused) audio.play(); else audio.pause(); };
+$("#npPlay").onclick = () => togglePlay();
 $("#npNext").onclick = () => $("#nextb").click();
 $("#npShuf").onclick = () => $("#shufb").click();
 $("#npRep").onclick = () => $("#repeatb").click();
@@ -927,6 +928,7 @@ function play(x, pos) {
   const prevId = cur ? cur.id : null;
   if (prevId && x && prevId !== x.id) telFinalize(prevId, audio.currentTime);
   cur = x;
+  endHoldArmed = false;
   if (!navSuppress) {
     navHist = navHist.slice(0, navPos + 1);
     if (navHist[navHist.length - 1] !== x.id) navHist.push(x.id);
@@ -969,6 +971,15 @@ function play(x, pos) {
   setPlayBtn();
 }
 
+function togglePlay() {
+  if (audio.paused) {
+    endHoldArmed = false;
+    if (audio.duration && isFinite(audio.duration) && audio.currentTime >= audio.duration - 0.2) audio.currentTime = 0;
+    audio.play().catch(() => {});
+  } else {
+    audio.pause();
+  }
+}
 function setPlayBtn() {
   $("#playb").innerHTML = audio.paused ? ICON.play : ICON.pause;
   $("#npPlay").innerHTML = audio.paused ? ICON.playLg : ICON.pauseLg;
@@ -1032,6 +1043,7 @@ audio.addEventListener("loadedmetadata", () => {
   if (typeof syncTrackHash === "function") syncTrackHash();
 });
 audio.addEventListener("ended", () => {
+  if (endHoldArmed) { endHoldArmed = false; audio.pause(); return; }
   if (abActive()) {
     audio.currentTime = loopA;
     audio.play().catch(() => {});
@@ -1068,7 +1080,19 @@ function bindScrubber(wrapEl) {
   }
   function commit(frac) {
     if (!audio.duration || !isFinite(audio.duration)) return;
-    audio.currentTime = frac * audio.duration;
+    const dur = audio.duration;
+    const target = frac * dur;
+    // Dragging into the final seconds used to jump straight to "ended" and skip to the
+    // next track. Park just before the end on this track instead.
+    if (target >= dur - 1.5) {
+      audio.pause();
+      audio.currentTime = Math.max(0, dur - 0.05);
+      endHoldArmed = true;
+      updateProgressUI();
+      return;
+    }
+    endHoldArmed = false;
+    audio.currentTime = target;
     updateProgressUI();
   }
   function fracAt(cx) {
@@ -1114,6 +1138,7 @@ function prevTrack() {
     if (x && (!cur || x.id !== cur.id)) {
       navPos = i;
       navSuppress = true;
+      if (typeof playVia !== "undefined") playVia = "back";
       try { play(x); } finally { navSuppress = false; }
       updateProgressUI();
       return;
@@ -1175,6 +1200,7 @@ function pickNext() {
 }
 
 function onEnded() {
+  if (typeof playVia !== "undefined") playVia = "auto";
   if (sleepMode === "eot") { sleepMode = "off"; syncBtns(); showToast("Sleep timer: paused at end of track"); return; }
   if (rep === "one") { if (cur) armPlayCount(cur.id); audio.currentTime = 0; audio.play(); return; }
   if (nextUp()) return;
@@ -1182,9 +1208,9 @@ function onEnded() {
   if (nxt) play(nxt);
 }
 
-$("#nextb").onclick = () => { if (cur) telPush({ event: "skip_next", id: cur.id, pos: Math.round(audio.currentTime * 10) / 10 }); if (!nextUp()) { const n = pickNext(); if (n) play(n); } };
+$("#nextb").onclick = () => { if (cur) telPush({ event: "skip_next", id: cur.id, pos: Math.round(audio.currentTime * 10) / 10 }); if (typeof playVia !== "undefined") playVia = "next"; if (!nextUp()) { const n = pickNext(); if (n) play(n); } };
 $("#prevb").onclick = () => prevTrack();
-$("#playb").onclick = () => { if (audio.paused) audio.play(); else audio.pause(); };
+$("#playb").onclick = () => togglePlay();
 
 function syncBtns() {
   $("#shufb").classList.toggle("on", shuf);
@@ -1396,6 +1422,7 @@ $("#qshuffle").onclick = () => {
 };
 
 function playAll(list) {
+  if (typeof playVia !== "undefined") playVia = "playall";
   if (!list.length) return;
   const l = [...list];
   if (shuf) {
@@ -1410,6 +1437,7 @@ function playAll(list) {
 }
 
 function rouletteFrom(pool) {
+  if (typeof playVia !== "undefined") playVia = "roulette";
   if (!pool.length) return;
   const hist = new Set((DATA.state.recent || []).slice(0, 40));
   const fresh = pool.filter(x => !hist.has(x.id));
@@ -1771,6 +1799,15 @@ async function pollAdd() {
 $("#sort").onchange = () => { shown = 0; invalidateList(); render(true); };
 
 // Keyboard shortcuts
+document.addEventListener("keydown", e => {
+  // Never steal keys from a text field (bookmark / sample / tag / search inputs):
+  // typing "l" in a label used to trigger the A-B loop shortcut instead.
+  const tag = (e.target.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || (e.target && e.target.isContentEditable)) {
+    if (e.key === "Escape") { e.stopPropagation(); e.target.blur(); }
+    return;
+  }
+});
 document.addEventListener("keydown", e => {
   if (npOpen) {
     if (e.key === "Escape") openNowPlaying(false);
@@ -4456,6 +4493,9 @@ function gbClientId() {
 const telCid = gbClientId();
 let telBuf = [];
 let telCur = null;
+let telSid = null, telIdx = 0, telLastStart = 0, telPrevId = null;
+let playVia = "manual";
+let telBucketT = 0, telLastPos = 0;
 function telPush(ev) {
   ev.ts = Date.now();
   ev.cid = telCid;
@@ -4478,9 +4518,22 @@ function telStart(x) {
     rate: (typeof rate !== "undefined" ? rate : 1),
     pl: (typeof plView !== "undefined" && plView) || "",
     sp: (typeof spView !== "undefined" && spView) || "",
-    offlineMode: offlineMode ? 1 : 0
+    offlineMode: offlineMode ? 1 : 0,
+    dj: (typeof djMode !== "undefined" && djMode) ? 1 : 0,
+    via: (typeof playVia !== "undefined" ? playVia : "manual"),
+    prev: telPrevId || "",
+    sid: telSid || "",
+    idx: telIdx + 1,
+    gap: telLastStart ? Math.min(65535, Math.round((Date.now() - telLastStart) / 1000)) : 0,
+    vis: (typeof document !== "undefined" && document.visibilityState === "visible") ? 1 : 0
   };
-  telCur = { id: x.id, dur: x.dur || 0, startedAt: Date.now(), listened: 0, lastTick: Date.now(), ended: false };
+  const nowMs = Date.now();
+  if (!telSid || nowMs - telLastStart > 1800000) { telSid = Math.random().toString(36).slice(2, 10); telIdx = 0; }
+  telIdx++;
+  telLastStart = nowMs;
+  telPrevId = x.id;
+  if (typeof playVia !== "undefined") playVia = "manual";
+  telCur = { id: x.id, dur: x.dur || 0, startedAt: nowMs, listened: 0, lastTick: nowMs, ended: false, buckets: {} };
   telPush({ event: "start", id: x.id, dur: x.dur || 0, pos: Math.round((audio.currentTime || 0) * 10) / 10, listened: 0, ctx });
 }
 function telTick() {
@@ -4496,7 +4549,15 @@ function telFinalize(id, pos) {
   const endedNow = !!(telCur.ended || audio.ended);
   const listened = Math.round(telCur.listened * 10) / 10;
   const skipped = !endedNow && dur > 0 && listened < dur * 0.3;
-  telPush({ event: "stop", id, pos: Math.round((pos || 0) * 10) / 10, dur: Math.round(dur), listened, completed: endedNow ? 1 : 0, skipped: skipped ? 1 : 0 });
+  let buckets = null;
+  if (telCur.buckets) {
+    const out = {};
+    for (const k in telCur.buckets) { const v = telCur.buckets[k]; if (v >= 0.5) out[k] = Math.round(v * 10) / 10; }
+    if (Object.keys(out).length) buckets = out;
+  }
+  const stopEv = { event: "stop", id, pos: Math.round((pos || 0) * 10) / 10, dur: Math.round(dur), listened, completed: endedNow ? 1 : 0, skipped: skipped ? 1 : 0 };
+  if (buckets) stopEv.buckets = buckets;
+  telPush(stopEv);
   if (endedNow) telPush({ event: "ended", id, listened });
   telCur = null;
 }
@@ -4513,7 +4574,27 @@ function telFlush(keepalive) {
 }
 setInterval(() => { telTick(); telFlush(false); }, 10000);
 audio.addEventListener("ended", () => { if (telCur) { telTick(); telCur.ended = true; } });
-audio.addEventListener("seeking", () => { if (telCur && !audio.paused) telPush({ event: "seek", id: telCur.id, pos: Math.round(audio.currentTime * 10) / 10, dur: Math.round(audio.duration || telCur.dur || 0) }); });
+audio.addEventListener("seeking", () => {
+  const to = audio.currentTime || 0;
+  if (telCur) {
+    const from = telLastPos || 0;
+    telPush({ event: "seek", id: telCur.id, pos: Math.round(to * 10) / 10, from: Math.round(from * 10) / 10, dir: to >= from ? 1 : -1, dur: Math.round(audio.duration || telCur.dur || 0) });
+    telBucketT = to;
+  }
+});
+// position heatmap: accumulate listened seconds per 10 s bucket for this play
+audio.addEventListener("timeupdate", () => {
+  const ct = audio.currentTime || 0;
+  if (telCur && !audio.paused) {
+    const dt = ct - telBucketT;
+    if (dt > 0 && dt < 2) {
+      const b = Math.floor(ct / 10);
+      telCur.buckets[b] = (telCur.buckets[b] || 0) + dt;
+    }
+  }
+  telBucketT = ct;
+  telLastPos = ct;
+});
 
 // ---- Immediate artwork swap (never show the previous track's cover)
 function setArtImmediate(imgEl, id, small, onFail) {
@@ -4564,7 +4645,7 @@ if ($("#autoFavBtn")) {
 async function rateTrack(id, v) {
   if (v) ratings.set(id, v); else ratings.delete(id);
   syncBtns();
-  telPush({ event: "rate", id, v: v || 0 });
+  telPush({ event: "rate", id, v: v || 0, pos: (cur && cur.id === id) ? Math.round((audio.currentTime || 0) * 10) / 10 : null, dur: (cur && cur.id === id && audio.duration && isFinite(audio.duration)) ? Math.round(audio.duration) : null });
   try {
     const r = await fetch(`/api/rate?id=${encodeURIComponent(id)}&v=${v}`);
     if (!r.ok) throw new Error("http");
@@ -4922,7 +5003,7 @@ if ($("#caphits")) {
     const b = e.target.closest(".caphit");
     if (!b) return;
     const x = byId.get(b.dataset.capid);
-    if (x) play(x, parseFloat(b.dataset.caps) || 0);
+    if (x) { if (typeof playVia !== "undefined") playVia = "captions"; play(x, parseFloat(b.dataset.caps) || 0); }
   });
 }
 setTimeout(() => { if (cur && captionsOn) loadCaptions(cur.id); }, 0);
