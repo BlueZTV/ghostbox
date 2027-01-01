@@ -2380,31 +2380,37 @@ body.has-player .batch-bar { bottom: 108px; }
     overflow-y: auto;
     min-height: 0;
   }
+  /* Mobile Now Playing: big art above the title (same as desktop) */
   #npSheet .np-artwrap {
-    grid-column: 1;
+    grid-column: 1 / -1;
     grid-row: 1;
-    width: 68px;
-    height: 68px;
-    border-radius: 4px;
+    justify-self: center;
+    width: min(210px, 62vw);
+    height: min(210px, 62vw);
+    border-radius: 10px;
   }
-  #npSheet .np-artwrap.no-img .np-mono { font-size: 20px; }
+  #npSheet .np-artwrap.no-img .np-mono { font-size: 40px; }
   #npSheet .np-viz { height: 22px; }
   #npSheet .np-meta {
-    grid-column: 2;
-    grid-row: 1;
-    text-align: left;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    text-align: center;
     min-width: 0;
   }
   #npSheet #npTitle {
-    font-size: 15px;
+    font-size: 16px;
     margin: 0 0 4px;
-    text-align: left;
+    text-align: center;
   }
   #npSheet .np-sub {
-    justify-content: flex-start;
+    justify-content: center;
     font-size: 12px;
     gap: 5px;
   }
+  #npSheet .np-body .np-prog { grid-column: 1 / -1; grid-row: 3; }
+  #npSheet .np-body .np-transport { grid-column: 1 / -1; grid-row: 4; }
+  #npSheet .np-body .np-essentials { grid-column: 1 / -1; grid-row: 5; }
+  #npSheet .np-body .np-drawer { grid-column: 1 / -1; grid-row: 6; }
   #npSheet .np-prog,
   #npSheet .np-transport,
   #npSheet .np-essentials,

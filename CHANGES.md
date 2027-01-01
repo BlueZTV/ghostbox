@@ -1,3 +1,7 @@
+# GhostBox 0.8.2
+
+- Mobile Now Playing layout: the cover art is now a large centred square (min(210px, 62vw)) above a centred title/subtitle, like the desktop sheet, instead of a 68px thumbnail beside the text. Service worker v59.
+
 # GhostBox 0.8.1
 
 - **Loop GIF now shows over the monogram placeholder artwork**: tracks without cover art were hiding the GIF because the no-art CSS rule hid every image in the art box. The GIF renders above the initials placeholder (and the spectrum still renders above the GIF).
