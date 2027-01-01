@@ -2155,6 +2155,9 @@ body.has-player .batch-bar { bottom: 108px; }
 .np-tabs-3 {
   grid-template-columns: repeat(3, 1fr);
 }
+.np-tabs-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
 .np-track-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -3703,3 +3706,5 @@ body.offline-mode #newbar, body.offline-mode #resumebar { opacity: 0.5; }
 .caphit { text-align: left; white-space: normal; height: auto; padding: 6px 9px; line-height: 1.35; }
 .caphit .cap-t { font: 600 10px/1 var(--mono); color: var(--acc-hi); margin-right: 4px; }
 .caphit .cap-snip { color: var(--mut); }
+
+.np-pane .capwrap { margin-top: 4px; }

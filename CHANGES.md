@@ -1,3 +1,7 @@
+# GhostBox 0.7.5
+
+- Captions moved into the More Controls drawer as a fourth tab (Clips & Loops · Audio FX · Track · Captions) instead of sitting above it: the Captions: Off/On toggle and the previous/current/next line box live there now. Service worker v50.
+
 # GhostBox (next)
 
 - CI + Release now run `scripts/check_branding.sh`: a hard guard that fails the build if the public tree references the private personal build (code, docs, scripts, workflows, file paths). Run it by hand before tagging.

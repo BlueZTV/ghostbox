@@ -3835,7 +3835,7 @@ $("#chainLoopBtn").onclick = () => { chainLoop = !chainLoop; syncChainUi(); show
 
   function selectNpTab3(which) {
     setNpMore(true);
-    for (const [id, key] of [["#tabMarkers", "markers"], ["#tabFx", "fx"], ["#tabTrack", "track"]]) {
+    for (const [id, key] of [["#tabMarkers", "markers"], ["#tabFx", "fx"], ["#tabTrack", "track"], ["#tabCaps", "caps"]]) {
       const el = $(id);
       if (!el) continue;
       el.classList.toggle("on", which === key);
@@ -3844,13 +3844,16 @@ $("#chainLoopBtn").onclick = () => { chainLoop = !chainLoop; syncChainUi(); show
     $("#paneMarkers").hidden = which !== "markers";
     $("#paneFx").hidden = which !== "fx";
     $("#paneTrack").hidden = which !== "track";
+    if ($("#paneCaps")) $("#paneCaps").hidden = which !== "caps";
     if (which === "markers") renderNpMarkers();
     if (which === "fx") syncFxUi();
     if (which === "track") { renderNpTags(); syncOfflineBtn(); syncBtns(); }
+    if (which === "caps") { syncCapBtn(); if (captionsOn) loadCaptions(cur && cur.id); }
   }
   $("#tabMarkers").onclick = () => selectNpTab3("markers");
   $("#tabFx").onclick = () => selectNpTab3("fx");
   if ($("#tabTrack")) $("#tabTrack").onclick = () => selectNpTab3("track");
+  if ($("#tabCaps")) $("#tabCaps").onclick = () => selectNpTab3("caps");
 
   // Always open Now Playing in clean collapsed primary stage!
   const _origOpenNP = openNowPlaying;
