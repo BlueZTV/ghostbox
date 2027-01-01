@@ -1,6 +1,10 @@
+# GhostBox (next)
+
+- CI + Release now run `scripts/check_branding.sh`: a hard guard that fails the build if the public tree references the private personal build (code, docs, scripts, workflows, file paths). Run it by hand before tagging.
+
 # GhostBox 0.7.3
 
-- Branding clean-up: removed leftover "Goonbox" mentions in the captions code and tools (captions helper only reads `GHOSTBOX_CAPTIONS_CMD` now; script comments/temp folder renamed), and refreshed the shell cache / asset version query for the GhostBox web app.
+- Branding clean-up: removed leftover references to the private personal build from the captions code and tools (captions helper only reads `GHOSTBOX_CAPTIONS_CMD` now; script comments/temp folder renamed), and refreshed the shell cache / asset version query for the GhostBox web app.
 
 # GhostBox 0.7.2
 

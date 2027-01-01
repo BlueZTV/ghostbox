@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "ghostbox"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "axum",
  "brotli",
