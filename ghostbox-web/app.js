@@ -435,6 +435,9 @@ function smartList(name) {
       out = out.filter(x => x.m && (x.m * 1000) >= cut).sort((a, b) => (b.m || 0) - (a.m || 0));
     } else if (rule.auto === "fav") {
       out = out.filter(x => favSet.has(x.id)).sort((a, b) => (plays[b.id] || 0) - (plays[a.id] || 0) || djScore(b.id) - djScore(a.id));
+    } else if (rule.auto === "came") {
+      const cm = (DATA.state && DATA.state.came) || {};
+      out = out.filter(x => (cm[x.id] || 0) > 0).sort((a, b) => (cm[b.id] || 0) - (cm[a.id] || 0) || (plays[b.id] || 0) - (plays[a.id] || 0));
     }
   }
   if (rule.dj) {
@@ -1031,7 +1034,6 @@ function play(x, pos) {
   }
 
   updateMediaSession(x);
-  telStart(x);
   if (captionsOn) loadCaptions(x.id); else { capFor = null; capSegs = []; }
 
   $("#ptitle").textContent = x.title;
@@ -4071,6 +4073,11 @@ function commitPlayCount() {
   if (playSessionTrack !== cur.id) return;
   if (countedPlaySession === playSessionSeq) return;
   countedPlaySession = playSessionSeq;
+  // Telemetry start only for plays that actually began (not blocked/failed play())
+  if (typeof telStart === "function" && (!telCur || telCur.id !== cur.id)) {
+    if (telCur) telFinalize(telCur.id, 0);
+    telStart(cur);
+  }
   DATA.state.plays = DATA.state.plays || {};
   DATA.state.plays[cur.id] = (Number(DATA.state.plays[cur.id]) || 0) + 1;
   fetch("/api/play?id=" + encodeURIComponent(cur.id)).then(r => r.json()).then(d => {

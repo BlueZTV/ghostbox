@@ -107,6 +107,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/heatmap", get(api_heatmap))
         .route("/api/mark", get(api_mark))
         .route("/api/rgscan", get(api_rgscan_get).post(api_rgscan_post))
+        .route("/api/rg/pending", get(api_rg_pending))
+        .route("/api/rgbatch", post(api_rgbatch_post))
         .route("/api/cleanup/dupes", get(api_cleanup_dupes))
         .route("/api/cleanup/missingart", get(api_cleanup_missing))
         .route("/api/deletefile", post(api_deletefile_post))
@@ -1438,6 +1440,45 @@ async fn api_dj_stats(State(st): State<AppState>) -> Response {
     }))
 }
 
+#[derive(Deserialize)]
+struct RgBatchItem {
+    id: String,
+    gain: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct RgBatchBody {
+    items: Option<Vec<RgBatchItem>>,
+}
+
+/// List tracks still needing a loudness measurement (used by the Windows bulk runner).
+async fn api_rg_pending(State(st): State<AppState>, Query(q): Query<LimitQuery>) -> Response {
+    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+    let rows = st.db.rg_pending(limit);
+    let ids: Vec<String> = rows.into_iter().map(|(id, _)| id).collect();
+    let (left, total) = st.db.rg_counts();
+    json_no_cache(json!({"ok": true, "ids": ids, "left": left, "total": total}))
+}
+
+/// Accept measured loudness gains from a faster client (PC) and mark them scanned.
+async fn api_rgbatch_post(State(st): State<AppState>, body: Option<Json<RgBatchBody>>) -> Response {
+    let items = body.and_then(|b| b.0.items).unwrap_or_default();
+    let mut n = 0usize;
+    for it in items.into_iter().take(500) {
+        if st.item_by_id(&it.id).is_none() {
+            continue;
+        }
+        let g = it.gain.filter(|v| v.is_finite());
+        st.db.rg_mark(&it.id, g);
+        n += 1;
+    }
+    if n > 0 {
+        st.reload_index();
+    }
+    let (left, total) = st.db.rg_counts();
+    json_no_cache(json!({"ok": true, "stored": n, "left": left, "total": total}))
+}
+
 /// Playback heatmap for a track: aggregate the 10 s listen buckets recorded in
 /// stop events into 100 bins shaped like the waveform.
 async fn api_heatmap(State(st): State<AppState>, Query(q): Query<IdQuery>) -> Response {
@@ -1549,6 +1590,11 @@ fn dup_key(title: &str) -> String {
         }
     }
     out.trim().to_string()
+}
+
+#[derive(Deserialize)]
+struct LimitQuery {
+    limit: Option<i64>,
 }
 
 #[derive(Deserialize)]

@@ -1,3 +1,9 @@
+# GhostBox 0.12.0
+
+- **Plays and telemetry now reconcile**: the telemetry `start` event is emitted on the audio element's `play` event (the same moment a play is counted) instead of on the `play()` call, so blocked/failed starts no longer create ghost sessions and On Repeat/heatmap/self-check see only real plays.
+- **Windows bulk helper now does the loudness pass too**: `captions-bulk.ps1` runs a ReplayGain pass with the bundled ffmpeg (`ebur128`) before the captions pass, posting gains to the new `POST /api/rgbatch` (pending list at `GET /api/rg/pending`); new `run-loudness.cmd` for loudness only. Much faster than the Pi.
+- Service worker v69.
+
 # GhostBox 0.11.0
 
 - **Auto playlists** (`+ Auto` button): YouTube-Music-style mixes computed live from your listening — **Replay Mix** (most played overall), **On Repeat** (most played in the last 7 days, from new `plays7d` state), **Discover Mix** (unplayed picks from the DJ model), **Favourites Mix** and **Fresh Mix** (added in the last 30 days). Chips carry an **AUTO** badge; tick/untick in the + Auto dialog to enable or remove; size selectable in 25-track steps up to 100; each has the usual ↓ offline button.
