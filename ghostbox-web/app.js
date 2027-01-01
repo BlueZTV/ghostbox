@@ -333,7 +333,7 @@ $("#activeFilters").addEventListener("click", e => {
   else if (k === "unplayed") { fUnplayed = false; }
   else if (k === "offline") { fOffline = false; }
   else if (k === "tag") { fTag = ""; }
-  else if (k === "q") { q = ""; $("#q").value = ""; }
+  else if (k === "q") { q = ""; $("#q").value = ""; syncQClear(); }
   else if (k === "pl") { plView = null; }
   else if (k === "sp") { spView = null; }
   shown = 0;
@@ -479,6 +479,7 @@ function clearAllFilters() {
   fTag = "";
   q = "";
   $("#q").value = "";
+  syncQClear();
   plView = null;
   spView = null;
   shown = 0;
@@ -1453,6 +1454,7 @@ $("#fav").onclick = async () => {
 // Debounced search
 let qTimer = null;
 $("#q").addEventListener("input", e => {
+  syncQClear();
   clearTimeout(qTimer);
   qTimer = setTimeout(() => {
     q = e.target.value;
@@ -1461,6 +1463,25 @@ $("#q").addEventListener("input", e => {
     render(true);
   }, 110);
 });
+
+function syncQClear() {
+  const b = $("#qclear");
+  if (b) b.hidden = !($("#q") && $("#q").value.length);
+}
+syncQClear();
+if ($("#qclear")) {
+  $("#qclear").addEventListener("click", () => {
+    clearTimeout(qTimer);
+    const inp = $("#q");
+    inp.value = "";
+    q = "";
+    shown = 0;
+    invalidateList();
+    render(true);
+    syncQClear();
+    inp.focus();
+  });
+}
 
 // ---------------------------------------------------------------- playlists + smart
 async function plAction(body) {

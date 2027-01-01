@@ -3671,3 +3671,24 @@ body.offline-mode #newbar, body.offline-mode #resumebar { opacity: 0.5; }
 
 /* keep the "Came ×N" label on one line in the essentials row */
 .np-essentials #npCame { font-size: 10px; letter-spacing: 0; white-space: nowrap; }
+
+/* one-click clear inside the search bar */
+.qclear {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--mut);
+  cursor: pointer;
+}
+.qclear:hover { color: var(--fg); background: var(--acc-dim); border-color: var(--acc-ring); }
+.qclear[hidden] { display: none; }
+#q:not(:placeholder-shown) ~ .kbd-hint { display: none; }

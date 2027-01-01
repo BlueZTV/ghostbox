@@ -1,3 +1,7 @@
+# GhostBox 0.6.3
+
+- One-click clear: a small × sits inside the right end of the search bar whenever there is text; clicking it empties the search and restores the list (the "/" shortcut hint hides while typing). Service worker v47.
+
 # GhostBox 0.6.2
 
 - DJ mode is now one click to play: turning DJ on also switches shuffle on (DJ is a shuffle policy) and, if nothing is playing, starts a DJ-weighted pick straight away. Service worker v46.
