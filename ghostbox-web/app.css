@@ -9,8 +9,8 @@
   --fg: #f2f1f7;
   --fg-2: #b9b6c9;
   --mut: #837f99;
-  --acc: var(--acc);
-  --acc-hi: var(--acc-hi);
+  --acc: #a875ff;
+  --acc-hi: #c49dff;
   --acc-dim: rgba(168, 117, 255, 0.12);
   --acc-ring: rgba(168, 117, 255, 0.42);
   --danger: #f06a7e;
@@ -1996,8 +1996,8 @@ body.has-player .batch-bar { bottom: 108px; }
   --fg: #f3f2f8;
   --fg-2: #b5b2c6;
   --mut: #7c7894;
-  --acc: var(--acc);
-  --acc-hi: var(--acc-hi);
+  --acc: #a875ff;
+  --acc-hi: #c49dff;
   --acc-dim: rgba(168, 117, 255, 0.11);
   --acc-ring: rgba(168, 117, 255, 0.44);
   --r: 3px;
@@ -2442,7 +2442,7 @@ body.has-player .batch-bar { bottom: 108px; }
   --fg: #f4f3fa;
   --fg-2: #b9b5cc;
   --mut: #7f7a96;
-  --acc: var(--acc);
+  --acc: #a875ff;
   --acc-hi: #c19dff;
   --acc-dim: rgba(var(--acc-rgb, 160, 107, 255), 0.13);
   --acc-ring: rgba(var(--acc-rgb, 160, 107, 255), 0.48);

@@ -1,3 +1,7 @@
+# GhostBox 0.10.1
+
+- **Fixed the accent theme defaults**: the accent-token refactor left self-referencing CSS variables (`--acc: var(--acc)`) in all three `:root` blocks, which made custom properties resolve to nothing. Restored `--acc: #a875ff` and `--acc-hi: #c49dff`, so the default purple accent (buttons, brand "oo" letters, star, scrollbar) and the cool/purple highlights are back. Service worker v66.
+
 # GhostBox 0.10.0
 
 - **Accent colour picker** (Tools > Accent Colour): full-spectrum colour input plus RGB sliders and presets; applies live and is remembered per device; Reset returns to the default theme.
