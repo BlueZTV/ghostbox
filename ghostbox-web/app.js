@@ -43,6 +43,36 @@ let pendingSeekId = null;
 let pendingSeekPos = 0;
 let scrubActive = false;
 let endHoldArmed = false; // seek parked at the end: don't auto-advance
+// Optional UI prefs (per device): fit the art inside its square, and show total time
+let artFit = (() => { try { return localStorage.getItem("gbartfit") === "1"; } catch (e) { return false; } })();
+let timeTotal = (() => { try { return localStorage.getItem("gbtotal") === "1"; } catch (e) { return false; } })();
+function fmtRem(t, dur) {
+  return timeTotal ? "/ " + fmt(dur) : "-" + fmt(Math.max(0, dur - t));
+}
+function applyArtFit() {
+  const w = document.querySelector("#npSheet .np-artwrap");
+  if (!w) return;
+  w.classList.toggle("fit", artFit);
+  w.title = artFit ? "Click art: fill the square" : "Click art: fit whole image";
+}
+function fitScale() {
+  const w = document.querySelector("#npSheet .np-artwrap");
+  const img = $("#npArt");
+  if (!w || !img || !img.naturalWidth || !img.naturalHeight) return null;
+  const bw = w.clientWidth, bh = w.clientHeight;
+  if (!bw || !bh) return null;
+  const sc = Math.min(bw / img.naturalWidth, bh / img.naturalHeight);
+  const sv = Math.max(bw / img.naturalWidth, bh / img.naturalHeight);
+  return sc > 0 ? (sv / sc) : 1;
+}
+function syncArtTransform() {
+  const w = document.querySelector("#npSheet .np-artwrap");
+  const img = $("#npArt");
+  if (!w || !img) return;
+  const k = fitScale();
+  if (k === null) { img.style.transform = ""; return; }
+  img.style.transform = artFit ? "scale(1)" : "scale(" + k.toFixed(4) + ")";
+}
 
 // Per-card playback progress map: id -> { pos, dur, done }
 let progMap = (() => {
@@ -1028,7 +1058,7 @@ function updateProgressUI() {
     const nw = $("#npProgWrap").clientWidth || 0;
     const nth = $("#npProgThumb"); nth.style.transform = `translate3d(${(frac * nw - (nth.offsetWidth || 3) / 2).toFixed(1)}px, -50%, 0)`;
     $("#npCur").textContent = fmt(t);
-    $("#npRem").textContent = "-" + fmt(Math.max(0, dur - t));
+    $("#npRem").textContent = fmtRem(t, dur);
   }
 
   if (npOpen && typeof drawWaveform === "function") drawWaveform();
@@ -1045,7 +1075,7 @@ audio.addEventListener("timeupdate", () => {
 });
 audio.addEventListener("loadedmetadata", () => {
   $("#tdur").textContent = fmt(audio.duration);
-  if (npOpen) $("#npRem").textContent = "-" + fmt(audio.duration);
+  if (npOpen) $("#npRem").textContent = fmtRem(0, audio.duration);
   syncAB();
   if (pendingSeekId && cur && cur.id === pendingSeekId && pendingSeekPos > 0) {
     audio.currentTime = Math.min(pendingSeekPos, audio.duration || pendingSeekPos);
@@ -1082,7 +1112,7 @@ function bindScrubber(wrapEl) {
       const w = wrapEl.clientWidth || 0;
       const nth2 = $("#npProgThumb"); nth2.style.transform = `translate3d(${(frac * w - (nth2.offsetWidth || 3) / 2).toFixed(1)}px, -50%, 0)`;
       $("#npCur").textContent = fmt(t);
-      $("#npRem").textContent = "-" + fmt(Math.max(0, dur - t));
+      $("#npRem").textContent = fmtRem(t, dur);
     } else {
       $("#progfill").style.transform = `scaleX(${frac})`;
       const w = $("#progwrap").clientWidth || 0;
@@ -5049,3 +5079,30 @@ fetch("/loop.gif", { method: "HEAD" }).then(r => {
   const row = $("#fxGifRow");
   if (row) row.hidden = !r.ok;
 }).catch(() => {});
+
+// Click the Now Playing art: smooth toggle between fill (crop) and fit (whole image)
+document.addEventListener("click", e => {
+  const w = e.target && e.target.closest ? e.target.closest("#npSheet .np-artwrap") : null;
+  if (w && !e.target.closest(".np-viz, #npSpiral, #npGif")) {
+    artFit = !artFit;
+    try { localStorage.setItem("gbartfit", artFit ? "1" : "0"); } catch (err) {}
+    applyArtFit();
+    syncArtTransform();
+    return;
+  }
+  const times = e.target && e.target.closest ? e.target.closest(".np-times") : null;
+  if (times) {
+    timeTotal = !timeTotal;
+    try { localStorage.setItem("gbtotal", timeTotal ? "1" : "0"); } catch (err) {}
+    if (audio.duration && isFinite(audio.duration)) {
+      const cur = audio.currentTime || 0;
+      $("#npRem").textContent = fmtRem(cur, audio.duration);
+    }
+  }
+}, true);
+// keep the fit scale right when art loads / layout changes
+if ($("#npArt")) $("#npArt").addEventListener("load", () => { applyArtFit(); syncArtTransform(); });
+window.addEventListener("resize", () => { if (npOpen) { applyArtFit(); syncArtTransform(); } }, { passive: true });
+const _origSyncNpMeta = syncNowPlayingMeta;
+syncNowPlayingMeta = function() { _origSyncNpMeta.apply(this, arguments); applyArtFit(); syncArtTransform(); };
+setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);

@@ -1,3 +1,9 @@
+# GhostBox 0.8.3
+
+- **Click the Now Playing art to toggle fill / fit**: default still fills the square (crop); clicking the art switches to showing the whole image inside the same square with a smooth 0.24 s scale transition, and back. Remembered per device (`gbartfit`).
+- **Click the time readout to toggle remaining / total**: the right-hand time now switches between `-m:ss` remaining and `/ m:ss` total length on click, like YouTube. Remembered per device (`gbtotal`).
+- Service worker v60.
+
 # GhostBox 0.8.2
 
 - Mobile Now Playing layout: the cover art is now a large centred square (min(210px, 62vw)) above a centred title/subtitle, like the desktop sheet, instead of a 68px thumbnail beside the text. Service worker v59.

@@ -3731,3 +3731,13 @@ body.offline-mode #newbar, body.offline-mode #resumebar { opacity: 0.5; }
 }
 
 #npArtMono { z-index: 1; }
+
+/* Optional art fit/fill toggle (click the Now Playing art) and clickable time readout */
+#npSheet .np-artwrap { cursor: pointer; }
+#npSheet .np-artwrap #npArt {
+  object-fit: contain;
+  transform-origin: center center;
+  transition: transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1);
+  will-change: transform;
+}
+.np-times { cursor: pointer; user-select: none; }
