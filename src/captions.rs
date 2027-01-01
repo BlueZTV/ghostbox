@@ -15,15 +15,10 @@ use std::process::Command;
 use std::time::Duration;
 
 pub fn captions_cmd() -> Option<String> {
-    for k in ["GHOSTBOX_CAPTIONS_CMD"] {
-        if let Ok(v) = std::env::var(k) {
-            let v = v.trim().to_string();
-            if !v.is_empty() {
-                return Some(v);
-            }
-        }
-    }
-    None
+    std::env::var("GHOSTBOX_CAPTIONS_CMD")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 pub fn enabled() -> bool {
