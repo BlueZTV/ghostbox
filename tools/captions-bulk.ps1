@@ -23,6 +23,12 @@ $Models = (Resolve-Path $Models).Path
 $env:CAPTIONS_MODELS_DIR = $Models
 $env:CAPTIONS_THREADS = "$Threads"
 
+# Temporary downloads live in one folder and are removed after each file; leftovers
+# from a crashed run are cleaned up at start.
+$tmpDir = Join-Path $env:TEMP "goonbox-captions"
+New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+Get-ChildItem $tmpDir -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
 $done = 0
 while ($true) {
   $pending = Invoke-RestMethod -Uri "$Server/api/captions/pending?limit=$Batch" -Method Get
@@ -32,7 +38,7 @@ while ($true) {
   }
   Write-Host "Pending: $($pending.left)"
   foreach ($it in $pending.items) {
-    $tmp = [System.IO.Path]::GetTempFileName()
+    $tmp = Join-Path $tmpDir ("cap-" + $it.id + ".audio")
     try {
       Write-Host "-> $($it.creator) - $($it.title)"
       & curl.exe -s -f -o $tmp "$Server/audio?id=$($it.id)"
