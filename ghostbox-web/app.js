@@ -1211,6 +1211,24 @@ function pickNext() {
       // DJ: weight by score, gently favour unplayed, never pick hard dislikes
       const cand = others.filter(x => djScore(x.id) >= 0);
       if (!cand.length) return others[Math.floor(Math.random() * others.length)];
+      // exploration: now and then try an unheard track
+      if (Math.random() < 0.08) {
+        const fresh = cand.filter(x => !(Number(((DATA.state && DATA.state.plays) || {})[x.id]) || 0));
+        if (fresh.length) return fresh[Math.floor(Math.random() * fresh.length)];
+      }
+      // next-track Markov: if this track usually leads somewhere, follow it over half the time
+      const mk = djModel.next && cur && djModel.next[cur.id];
+      if (Array.isArray(mk) && mk.length && Math.random() < 0.55) {
+        const inCand = new Map(cand.map(x => [x.id, x]));
+        const opts = mk.filter(([nid]) => inCand.has(nid));
+        if (opts.length) {
+          let tot = 0;
+          const ws = opts.map(([, c]) => { const v = Math.max(1, Number(c) || 1); tot += v; return v; });
+          let r = Math.random() * tot;
+          for (let i = 0; i < opts.length; i++) { r -= ws[i]; if (r <= 0) return inCand.get(opts[i][0]); }
+          return inCand.get(opts[opts.length - 1][0]);
+        }
+      }
       const plays2 = (DATA.state && DATA.state.plays) || {};
       let total2 = 0;
       const w2 = cand.map(x => {
@@ -4742,7 +4760,12 @@ function djScore(id) {
   if (!djModel || !djModel.tracks) return 0.5;
   const t = djModel.tracks[id];
   if (!t) return 0.5;
-  return Array.isArray(t) ? t[0] : 0.5;
+  if (Array.isArray(t)) {
+    // v2 models carry a score per 6-hour bucket: late-night picks differ from daytime
+    if (t.length >= 5) return t[Math.floor(new Date().getHours() / 6)];
+    return t[0];
+  }
+  return 0.5;
 }
 function syncDjBtn() {
   const b = $("#djBtn");

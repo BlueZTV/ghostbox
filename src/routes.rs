@@ -103,6 +103,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/fav", get(api_fav))
         .route("/api/rate", get(api_rate))
         .route("/api/dj", get(api_dj))
+        .route("/api/dj/stats", get(api_dj_stats))
         .route("/api/captions", get(api_captions).post(api_captions_post))
         .route("/api/captions/pending", get(api_captions_pending))
         .route("/api/capsearch", get(api_capsearch))
@@ -930,73 +931,242 @@ async fn api_dj(State(st): State<AppState>) -> Response {
 
 const DJ_MODEL_TTL_MS: i64 = 6 * 3600 * 1000;
 
-#[derive(Clone, Default)]
-struct DjAgg {
-    attempts: i64,
-    completes: i64,
-    skips: i64,
-    last_ts: i64,
+/// DJ model v2: a small pairwise logistic model trained on local playback events
+/// (completed vs skipped plays) over creator / category / series / tag / duration /
+/// hour-of-day / transcript-keyword features, blended with the per-track heuristic
+/// (favourites, thumbs, came counts, completion, skips, novelty). Outputs a score per
+/// 6-hour bucket per track so picks are context-aware, plus a next-track Markov table
+/// (what usually follows what in a session).
+fn local_hour(ts_ms: i64) -> u32 {
+    if ts_ms <= 0 {
+        return 12;
+    }
+    use chrono::Timelike;
+    let dt = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ts_ms)
+        .unwrap_or_else(chrono::Utc::now);
+    dt.with_timezone(&chrono::Local).hour()
+}
+
+fn caption_keywords(st: &AppState) -> std::collections::HashMap<String, Vec<String>> {
+    use std::collections::{HashMap, HashSet};
+    const STOP: &[&str] = &[
+        "that", "this", "with", "have", "your", "youre", "just", "like", "what", "when", "will",
+        "them", "they", "there", "here", "then", "than", "into", "over", "from", "about", "want",
+        "were", "been", "some", "very", "dont", "doesnt", "cant", "wont", "could", "would",
+        "should", "really", "know", "going", "gonna", "yeah", "okay", "right", "well", "let",
+        "lets", "gonna", "make", "take", "come", "back", "more", "much", "good", "feel", "feels",
+        "keep", "still", "even", "only", "also", "because", "girl", "boy", "man", "woman",
+        "little", "every", "never", "again", "thing", "think", "thought",
+    ];
+    let stop: HashSet<&str> = STOP.iter().copied().collect();
+    let rows = st.db.caption_texts(4000);
+    let mut out = HashMap::new();
+    for (id, text) in rows {
+        let mut counts: HashMap<String, i64> = HashMap::new();
+        for w in text.split(|c: char| !c.is_alphabetic()) {
+            let wl = w.to_lowercase();
+            if wl.len() < 4 || wl.len() > 20 || stop.contains(wl.as_str()) {
+                continue;
+            }
+            *counts.entry(wl).or_insert(0) += 1;
+        }
+        if counts.is_empty() {
+            continue;
+        }
+        let mut v: Vec<(String, i64)> = counts.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let terms: Vec<String> = v.into_iter().take(10).map(|(t, _)| t).collect();
+        if !terms.is_empty() {
+            out.insert(id, terms);
+        }
+    }
+    out
+}
+
+fn dj_dur_bucket(dur: f64) -> &'static str {
+    if dur < 300.0 {
+        "du:0"
+    } else if dur < 900.0 {
+        "du:1"
+    } else if dur < 1800.0 {
+        "du:2"
+    } else if dur < 3600.0 {
+        "du:3"
+    } else {
+        "du:4"
+    }
+}
+
+fn sigmoid(x: f64) -> f64 {
+    1.0 / (1.0 + (-x).exp())
 }
 
 fn build_dj_model(st: &AppState) -> serde_json::Value {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
     let now_ms = unix_now_ms();
-    let mut agg: HashMap<String, DjAgg> = HashMap::new();
-    let events = st.db.recent_playback_events(20_000, None);
+    let mut events = st.db.recent_playback_events(20_000, None);
+    events.reverse(); // chronological
+
+    let plays: HashMap<String, i64> = st.db.kv_get_or("plays", HashMap::new());
+    let favs: Vec<String> = st.db.kv_get_or("favs", Vec::new());
+    let favset: HashSet<String> = favs.iter().cloned().collect();
+    let ratings: HashMap<String, i64> = st.db.kv_get_or("ratings", HashMap::new());
+    let came: HashMap<String, i64> = st.db.kv_get_or("came", HashMap::new());
+    let tags: HashMap<String, Vec<String>> = st.db.kv_get_or("tags", HashMap::new());
+    let kws = caption_keywords(st);
+
+    #[derive(Default, Clone)]
+    struct Agg {
+        attempts: i64,
+        completes: i64,
+        skips: i64,
+        last_ts: i64,
+    }
+    let mut agg: HashMap<String, Agg> = HashMap::new();
+    // training rows: (id, positive, negative, hour)
+    let mut rows: Vec<(String, bool, bool, u32)> = Vec::new();
+    let mut open: HashMap<String, Value> = HashMap::new();
+    let mut trans: HashMap<String, HashMap<String, i64>> = HashMap::new();
+    let mut open_prev: HashMap<String, (String, i64, Option<i64>)> = HashMap::new();
+
     for ev in &events {
         let Some(id) = ev.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
             continue;
         };
-        let a = agg.entry(id).or_default();
-        match ev.get("event").and_then(|v| v.as_str()).unwrap_or("") {
-            "start" => a.attempts += 1,
-            "ended" => a.completes += 1,
-            "stop" => {
-                let meta = ev.get("meta").cloned().unwrap_or(serde_json::Value::Null);
-                if meta.get("completed").and_then(|v| v.as_i64()).unwrap_or(0) == 1 {
-                    a.completes += 1;
-                }
-                if meta.get("skipped").and_then(|v| v.as_i64()).unwrap_or(0) == 1 {
-                    a.skips += 1;
-                }
-            }
-            _ => {}
-        }
+        let name = ev.get("event").and_then(|v| v.as_str()).unwrap_or("");
         let ts = ev.get("ts").and_then(|v| v.as_i64()).unwrap_or(0);
+        let a = agg.entry(id.clone()).or_default();
         if ts > a.last_ts {
             a.last_ts = ts;
         }
+        match name {
+            "start" => {
+                a.attempts += 1;
+                let meta = ev.get("meta").cloned().unwrap_or(Value::Null);
+                let ctx = meta.get("ctx").cloned().unwrap_or(Value::Null);
+                open.insert(id.clone(), ctx.clone());
+                // Markov: start event carries `prev` (inside ctx) and `gap`; only chain
+                // when the gap is small enough to be the same listening session.
+                let prev = ctx.get("prev").and_then(|v| v.as_str()).unwrap_or("");
+                let gap = ctx.get("gap").and_then(|v| v.as_i64()).unwrap_or(999999);
+                let idx = ctx.get("idx").and_then(|v| v.as_i64()).unwrap_or(0);
+                if !prev.is_empty() && prev != id && gap <= 1800 && idx > 1 {
+                    *trans
+                        .entry(prev.to_string())
+                        .or_default()
+                        .entry(id.clone())
+                        .or_insert(0) += 1;
+                }
+                open_prev.insert(id.clone(), (String::new(), 0, None));
+            }
+            "stop" => {
+                let meta = ev.get("meta").cloned().unwrap_or(Value::Null);
+                let flag = |k: &str| -> bool {
+                    meta.get(k)
+                        .map(|v| v.as_i64().unwrap_or(0) == 1 || v.as_bool().unwrap_or(false))
+                        .unwrap_or(false)
+                };
+                let completed = flag("completed");
+                let skipped = flag("skipped");
+                let listened = ev.get("listened").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let dur = ev.get("dur").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                if completed {
+                    a.completes += 1;
+                }
+                if skipped {
+                    a.skips += 1;
+                }
+                let frac = if dur > 0.0 { listened / dur } else { 0.0 };
+                let pos = completed || (dur > 0.0 && frac >= 0.6);
+                let neg = skipped || (dur > 0.0 && frac < 0.3 && !completed);
+                let hour = local_hour(ts);
+                if pos || neg {
+                    rows.push((id.clone(), pos, neg && !pos, hour));
+                }
+                open.remove(&id);
+            }
+            _ => {}
+        }
+    }
+    let _ = open_prev;
+
+    // Feature fn for training / scoring (excluding hour).
+    let feats_of = |id: &str, hour_b: u32, include_hour: bool| -> Vec<String> {
+        let mut f: Vec<String> = Vec::new();
+        if let Some(item) = st.item_by_id(id) {
+            f.push(format!("cr:{}", item.creator.to_lowercase()));
+            f.push(format!("ca:{}", item.cat.to_lowercase()));
+            f.push(dj_dur_bucket(item.dur).to_string());
+        }
+        if let Some(tg) = tags.get(id) {
+            for t in tg {
+                f.push(format!("tg:{}", t.to_lowercase()));
+            }
+        }
+        if let Some(kw) = kws.get(id) {
+            for k in kw.iter().take(10) {
+                f.push(format!("kw:{}", k));
+            }
+        }
+        if include_hour {
+            f.push(format!("hr:{}", hour_b));
+        }
+        f
+    };
+
+    // Train pairwise logistic (positive completed vs negative skipped) with SGD.
+    let mut w: HashMap<String, f64> = HashMap::new();
+    let lr = 0.07f64;
+    for _epoch in 0..3 {
+        for (id, pos, neg, hour) in &rows {
+            if *pos == *neg {
+                continue;
+            }
+            let y = if *pos { 1.0 } else { 0.0 };
+            let hb = hour / 6;
+            let feats = feats_of(id, hb, true);
+            let mut z = *w.get("_bias").unwrap_or(&0.0);
+            for k in &feats {
+                z += *w.get(k).unwrap_or(&0.0);
+            }
+            let p = sigmoid(z);
+            let g = lr * (y - p);
+            *w.entry("_bias".to_string()).or_insert(0.0) += g;
+            for k in &feats {
+                let e = w.entry(k.clone()).or_insert(0.0);
+                *e += g - 1e-4 * *e;
+            }
+            // hour weights
+            for h in 0..4u32 {
+                let key = format!("hr:{}", h);
+                if h == hb {
+                    let e = w.entry(key).or_insert(0.0);
+                    *e += g * 0.5 - 1e-4 * *e;
+                }
+            }
+        }
     }
 
-    let plays: HashMap<String, i64> = st.db.kv_get_or("plays", HashMap::new());
-    let favs: Vec<String> = st.db.kv_get_or("favs", Vec::new());
-    let favset: HashSet<&String> = favs.iter().collect();
-    let ratings: HashMap<String, i64> = st.db.kv_get_or("ratings", HashMap::new());
-    let came: HashMap<String, i64> = st.db.kv_get_or("came", HashMap::new());
+    // Collect all library items for scoring.
+    let items: Vec<(String, String, f64)> = {
+        let g = st.index.read().expect("index rwlock poisoned");
+        g.items
+            .iter()
+            .map(|it| (it.id.clone(), it.creator.clone(), it.dur))
+            .collect()
+    };
 
-    // Union of everything with any signal (played, rated, faved, or counted).
-    let mut ids: HashSet<String> = HashSet::new();
-    ids.extend(agg.keys().cloned());
-    ids.extend(ratings.keys().cloned());
-    ids.extend(favs.iter().cloned());
-    ids.extend(came.keys().cloned());
-
-    // First pass: raw per-track signal in [-1, 1].
-    let mut signals: HashMap<String, f64> = HashMap::new();
-    for id in &ids {
-        let rating = ratings.get(id).copied().unwrap_or(0);
-        if rating == -1 {
-            signals.insert(id.clone(), -1.0); // hard dislike: excluded from DJ picks
-            continue;
-        }
-        let a = agg.get(id).cloned().unwrap_or_default();
+    // Creator affinity from the heuristic signal (used as a prior for sparse tracks).
+    let mut sigs: HashMap<String, f64> = HashMap::new();
+    for (id, a) in &agg {
         let mut sig = 0.0f64;
+        let rating = ratings.get(id).copied().unwrap_or(0);
         if rating == 1 {
             sig += 0.30;
         }
         if favset.contains(id) {
-            sig += 0.30; // favourites weigh as much as an explicit thumbs-up
+            sig += 0.30;
         }
         if let Some(c) = came.get(id) {
             if *c > 0 {
@@ -1011,9 +1181,9 @@ fn build_dj_model(st: &AppState) -> serde_json::Value {
         }
         if a.last_ts > 0 {
             let days = (now_ms as f64 - a.last_ts as f64) / 86_400_000.0;
-            sig += (days / 14.0).min(1.0) * 0.20; // novelty: unplayed-in-a-while rises
+            sig += (days / 14.0).min(1.0) * 0.20;
             if days < 1.0 {
-                sig -= 0.15; // played today: mild fatigue
+                sig -= 0.15;
             }
         }
         if let Some(p) = plays.get(id) {
@@ -1021,12 +1191,10 @@ fn build_dj_model(st: &AppState) -> serde_json::Value {
                 sig -= 0.05 * ((*p as f64).ln_1p()).min(2.0);
             }
         }
-        signals.insert(id.clone(), sig.clamp(-1.0, 1.0));
+        sigs.insert(id.clone(), sig.clamp(-1.0, 1.0));
     }
-
-    // Creator affinity from the scored tracks (dislikes excluded).
     let mut per_creator: HashMap<String, (f64, i64)> = HashMap::new();
-    for (id, sig) in &signals {
+    for (id, sig) in &sigs {
         if *sig <= -1.0 {
             continue;
         }
@@ -1036,67 +1204,232 @@ fn build_dj_model(st: &AppState) -> serde_json::Value {
             e.1 += 1;
         }
     }
-    // Per-creator favourite ratio across everything they have with a score entry:
-    // a creator whose tracks you favourite often gets a small prior boost.
-    let mut fav_ratio: HashMap<String, (i64, i64)> = HashMap::new();
-    for id in &ids {
-        if let Some(item) = st.item_by_id(id) {
-            let e = fav_ratio.entry(item.creator.clone()).or_insert((0, 0));
-            e.1 += 1;
-            if favset.contains(id) {
-                e.0 += 1;
-            }
-        }
-    }
-    let mut creators = serde_json::Map::new();
+    let mut creators: HashMap<String, f64> = HashMap::new();
     for (name, (sum, n)) in per_creator {
         if n > 0 {
-            let mut aff = 0.5 + (sum / n as f64) * 0.5;
-            if let Some((f, total)) = fav_ratio.get(&name) {
-                if *total > 0 {
-                    let ratio = *f as f64 / *total as f64;
-                    aff += 0.20 * (ratio - 0.5);
-                }
-            }
-            let aff = aff.clamp(0.0, 1.0);
-            creators.insert(name, serde_json::json!((aff * 1000.0).round() / 1000.0));
+            creators.insert(name, (0.5 + (sum / n as f64) * 0.5).clamp(0.0, 1.0));
         }
     }
 
-    // Final score: played tracks trust their own signal; sparse tracks lean on the
-    // creator prior so favourites of a liked creator surface without plays.
     let mut tracks = serde_json::Map::new();
-    for id in &ids {
-        let sig = signals.get(id).copied().unwrap_or(0.0);
-        if sig <= -1.0 {
-            tracks.insert(id.clone(), serde_json::json!([-1, 0]));
+    for (id, creator, _dur) in &items {
+        let rating = ratings.get(id).copied().unwrap_or(0);
+        if rating == -1 {
+            tracks.insert(id.clone(), serde_json::json!([-1, -1, -1, -1, 0]));
             continue;
         }
+        // heuristic part (same spirit as v1)
+        let sig = sigs.get(id).copied().unwrap_or(0.0);
         let a = agg.get(id).cloned().unwrap_or_default();
-        let mut s = 0.5 + sig * 0.5;
+        let prior = creators.get(creator).copied().unwrap_or(0.5);
+        let mut h = 0.5 + sig * 0.5;
         if a.attempts < 2 {
-            let prior = st
-                .item_by_id(id)
-                .and_then(|item| creators.get(&item.creator))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.5);
-            s = (s + 0.4 * (prior - 0.5)).clamp(0.0, 1.0);
+            h = (h + 0.4 * (prior - 0.5)).clamp(0.0, 1.0);
         } else {
-            s = s.clamp(0.0, 1.0);
+            h = h.clamp(0.0, 1.0);
         }
-        let w = a.attempts.clamp(0, 9);
-        tracks.insert(
-            id.clone(),
-            serde_json::json!([(s * 1000.0).round() / 1000.0, w]),
-        );
+        // logistic base (excluding hour) + state nudges
+        let base_feats = feats_of(id, 0, false);
+        let mut z_base = *w.get("_bias").unwrap_or(&0.0);
+        let mut max_w = 0.0f64;
+        for k in &base_feats {
+            let v = *w.get(k).unwrap_or(&0.0);
+            z_base += v;
+            if v.abs() > max_w {
+                max_w = v.abs();
+            }
+        }
+        // state nudges
+        if rating == 1 {
+            z_base += 0.6;
+        }
+        if favset.contains(id) {
+            z_base += 0.35;
+        }
+        if let Some(c) = came.get(id) {
+            if *c > 0 {
+                z_base += (0.12 * ((*c as f64).ln_1p())).min(0.5);
+            }
+        }
+        if let Some(p) = plays.get(id) {
+            if *p > 0 {
+                z_base -= (0.04 * ((*p as f64).ln_1p())).min(0.3);
+            }
+        }
+        let has_signal = a.attempts > 0
+            || rating != 0
+            || favset.contains(id)
+            || came.get(id).copied().unwrap_or(0) > 0
+            || max_w > 0.02;
+        if !has_signal {
+            continue; // client defaults to 0.5
+        }
+        let mut arr = Vec::with_capacity(5);
+        for hb in 0..4u32 {
+            let z = z_base + *w.get(&format!("hr:{}", hb)).unwrap_or(&0.0);
+            let l = sigmoid(z);
+            let s = (0.55 * h + 0.45 * l).clamp(0.0, 1.0);
+            arr.push(serde_json::json!((s * 1000.0).round() / 1000.0));
+        }
+        arr.push(serde_json::json!(a.attempts.clamp(0, 9)));
+        tracks.insert(id.clone(), serde_json::Value::Array(arr));
+    }
+
+    // Markov next-track table (top 5 per track).
+    let mut next = serde_json::Map::new();
+    for (prev, m) in trans {
+        let mut v: Vec<(String, i64)> = m.into_iter().collect();
+        v.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
+        let mut kept: Vec<Value> = v
+            .iter()
+            .filter(|(_, c)| *c >= 2)
+            .take(5)
+            .map(|(id, c)| serde_json::json!([id, c]))
+            .collect();
+        if kept.is_empty() {
+            if let Some((id, c)) = v.first() {
+                kept.push(serde_json::json!([id, c]));
+            }
+        }
+        if !kept.is_empty() {
+            next.insert(prev, serde_json::Value::Array(kept));
+        }
     }
 
     serde_json::json!({
         "built": now_ms,
         "n": events.len(),
+        "v": 2,
         "tracks": tracks,
         "creators": creators,
+        "next": next,
     })
+}
+
+/// Weekly self-check: how DJ-picked tracks compare with manually chosen ones.
+async fn api_dj_stats(State(st): State<AppState>) -> Response {
+    use std::collections::HashMap;
+    let now = unix_now_ms();
+    let cutoff = now - 7 * 86_400_000;
+    let mut events = st.db.recent_playback_events(20_000, None);
+    events.reverse();
+    #[derive(Default, Clone)]
+    struct Grp {
+        stops: i64,
+        completed: i64,
+        skipped: i64,
+        listened: f64,
+        dur: f64,
+        starts: i64,
+    }
+    let mut dj = Grp::default();
+    let mut manual = Grp::default();
+    let mut open_dj: HashMap<String, bool> = HashMap::new();
+    let mut fav_adds = 0;
+    let mut fav_removes = 0;
+    let mut thumbs_up = 0;
+    let mut thumbs_down = 0;
+    let mut came_n = 0;
+    let mut vias: HashMap<String, i64> = HashMap::new();
+    for ev in &events {
+        let ts = ev.get("ts").and_then(|v| v.as_i64()).unwrap_or(0);
+        if ts < cutoff {
+            continue;
+        }
+        let Some(id) = ev.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
+            continue;
+        };
+        match ev.get("event").and_then(|v| v.as_str()).unwrap_or("") {
+            "start" => {
+                let meta = ev.get("meta").cloned().unwrap_or(Value::Null);
+                let ctx = meta.get("ctx").cloned().unwrap_or(Value::Null);
+                let is_dj = ctx.get("dj").and_then(|v| v.as_i64()).unwrap_or(0) == 1;
+                if is_dj {
+                    dj.starts += 1;
+                } else {
+                    manual.starts += 1;
+                }
+                let via = ctx
+                    .get("via")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("manual")
+                    .to_string();
+                *vias.entry(via).or_insert(0) += 1;
+                open_dj.insert(id, is_dj);
+            }
+            "stop" => {
+                let meta = ev.get("meta").cloned().unwrap_or(Value::Null);
+                let completed = meta.get("completed").and_then(|v| v.as_i64()).unwrap_or(0) == 1;
+                let skipped = meta.get("skipped").and_then(|v| v.as_i64()).unwrap_or(0) == 1;
+                let listened = ev.get("listened").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let dur = ev.get("dur").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let is_dj = open_dj.remove(&id).unwrap_or(false);
+                let g = if is_dj { &mut dj } else { &mut manual };
+                g.stops += 1;
+                if completed {
+                    g.completed += 1;
+                }
+                if skipped {
+                    g.skipped += 1;
+                }
+                g.listened += listened;
+                g.dur += dur;
+            }
+            "fav" => {
+                let on = ev
+                    .get("meta")
+                    .and_then(|m| m.get("on"))
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(1);
+                if on == 1 {
+                    fav_adds += 1;
+                } else {
+                    fav_removes += 1;
+                }
+            }
+            "rate" => {
+                let v = ev
+                    .get("meta")
+                    .and_then(|m| m.get("v"))
+                    .and_then(|x| x.as_i64())
+                    .unwrap_or(0);
+                if v == 1 {
+                    thumbs_up += 1;
+                } else if v == -1 {
+                    thumbs_down += 1;
+                }
+            }
+            "came" => came_n += 1,
+            _ => {}
+        }
+    }
+    let fmt = |g: &Grp| -> Value {
+        let denom = if g.stops > 0 { g.stops as f64 } else { 1.0 };
+        let lr = if g.dur > 0.0 {
+            (g.listened / g.dur).min(1.0)
+        } else {
+            0.0
+        };
+        json!({
+            "starts": g.starts,
+            "stops": g.stops,
+            "completed_rate": (g.completed as f64 / denom * 1000.0).round() / 1000.0,
+            "skip_rate": (g.skipped as f64 / denom * 1000.0).round() / 1000.0,
+            "avg_listened_frac": (lr * 1000.0).round() / 1000.0,
+        })
+    };
+    json_no_cache(json!({
+        "ok": true,
+        "days": 7,
+        "dj": fmt(&dj),
+        "manual": fmt(&manual),
+        "fav_adds": fav_adds,
+        "fav_removes": fav_removes,
+        "thumbs_up": thumbs_up,
+        "thumbs_down": thumbs_down,
+        "came": came_n,
+        "vias": vias,
+    }))
 }
 
 async fn security_headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {

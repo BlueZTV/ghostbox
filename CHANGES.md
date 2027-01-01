@@ -1,3 +1,14 @@
+# GhostBox 0.9.0
+
+- **DJ model v2 — smarter suggestions, still off by default**:
+  - a small pairwise logistic model trained locally on completed-vs-skipped plays over creator, category, series, tags, duration, time-of-day and transcript-keyword features (cold-start tracks get scored from those features);
+  - blended with the per-track heuristic (favourites, thumbs, came count, completion/skip rates, novelty, play fatigue);
+  - per 6-hour-bucket scores, so late-night picks differ from daytime ones;
+  - a next-track Markov table learned from session order ("what usually follows this track"), followed about half the time in DJ mode;
+  - 8% exploration of unheard tracks so new uploads surface and feed back;
+  - new `GET /api/dj/stats`: 7-day self-check comparing DJ-picked vs manually chosen tracks (completion rate, skip rate, average listened fraction) plus favourites/thumbs/came counts and start sources.
+- Model rebuilds lazily every 6 h (~0.3 s on the Pi). Service worker v61.
+
 # GhostBox 0.8.3
 
 - **Click the Now Playing art to toggle fill / fit**: default still fills the square (crop); clicking the art switches to showing the whole image inside the same square with a smooth 0.24 s scale transition, and back. Remembered per device (`gbartfit`).

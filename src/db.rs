@@ -213,6 +213,25 @@ impl Db {
     // ---- Captions (optional transcript pipeline) ----
 
     /// Newest file whose mtime differs from its stored caption mtime (or has none).
+    /// Joined caption text per track (for transcript keyword features).
+    pub fn caption_texts(&self, limit: i64) -> Vec<(String, String)> {
+        self.with_conn(|conn| {
+            let mut out = Vec::new();
+            let Ok(mut stmt) =
+                conn.prepare("SELECT id, GROUP_CONCAT(t, ' ') FROM captions GROUP BY id LIMIT ?1")
+            else {
+                return out;
+            };
+            let rows = stmt.query_map(params![limit], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            });
+            if let Ok(it) = rows {
+                out = it.filter_map(|r| r.ok()).collect();
+            }
+            out
+        })
+    }
+
     pub fn caption_pending_count(&self) -> i64 {
         self.with_conn(|conn| {
             conn.query_row(
