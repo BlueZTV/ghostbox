@@ -1,7 +1,7 @@
 //! Optional captions pipeline.
 //!
-//! The server runs an external transcription helper (env GOONBOX_CAPTIONS_CMD or
-//! GHOSTBOX_CAPTIONS_CMD) once per audio file. The helper prints
+//! The server runs an external transcription helper (env GHOSTBOX_CAPTIONS_CMD) once per
+//! audio file. The helper prints
 //! `{"segments":[{"s":start_sec,"e":end_sec,"t":"text"}, ...]}` on stdout; the segments
 //! are stored in SQLite (`captions`) keyed by file mtime (`captions_done`) and used by
 //! the captions viewer and transcript search. With no helper configured the whole
@@ -15,7 +15,7 @@ use std::process::Command;
 use std::time::Duration;
 
 pub fn captions_cmd() -> Option<String> {
-    for k in ["GOONBOX_CAPTIONS_CMD", "GHOSTBOX_CAPTIONS_CMD"] {
+    for k in ["GHOSTBOX_CAPTIONS_CMD"] {
         if let Ok(v) = std::env::var(k) {
             let v = v.trim().to_string();
             if !v.is_empty() {

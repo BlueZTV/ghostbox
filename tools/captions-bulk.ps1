@@ -1,4 +1,4 @@
-# GhostBox / Goonbox bulk captions runner (Windows).
+# GhostBox bulk captions runner (Windows).
 #
 # Pulls files that still need captions from the server, downloads each one,
 # runs tinyasr-helper.exe on it locally and posts the segments back. Faster than
@@ -25,7 +25,7 @@ $env:CAPTIONS_THREADS = "$Threads"
 
 # Temporary downloads live in one folder and are removed after each file; leftovers
 # from a crashed run are cleaned up at start.
-$tmpDir = Join-Path $env:TEMP "goonbox-captions"
+$tmpDir = Join-Path $env:TEMP "ghostbox-captions"
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 Get-ChildItem $tmpDir -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 

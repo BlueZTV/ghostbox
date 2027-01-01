@@ -1,3 +1,7 @@
+# GhostBox 0.7.3
+
+- Branding clean-up: removed leftover "Goonbox" mentions in the captions code and tools (captions helper only reads `GHOSTBOX_CAPTIONS_CMD` now; script comments/temp folder renamed), and refreshed the shell cache / asset version query for the GhostBox web app.
+
 # GhostBox 0.7.2
 
 - tinyasr-helper now locates ffmpeg reliably on Windows: `CAPTIONS_FFMPEG` env override, then an `ffmpeg.exe`/`ffmpeg` sitting next to the helper, then PATH. Fixes "ffmpeg spawn: program not found" when the helper is run outside a terminal that has ffmpeg on PATH. README notes the requirement.

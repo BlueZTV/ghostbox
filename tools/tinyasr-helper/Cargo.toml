@@ -3,7 +3,7 @@ name = "tinyasr-helper"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "Optional captions helper for GhostBox/Goonbox: transcribes one audio file via the tinyasr library and prints JSON segments."
+description = "Optional captions helper for GhostBox: transcribes one audio file via the tinyasr library and prints JSON segments."
 
 [[bin]]
 name = "tinyasr-helper"

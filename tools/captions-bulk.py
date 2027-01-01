@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GhostBox / Goonbox bulk captions runner (macOS / Linux).
+"""GhostBox bulk captions runner (macOS / Linux).
 
 Pulls files that still need captions from the server, downloads each one, runs
 tinyasr-helper on it locally and posts the segments back.
