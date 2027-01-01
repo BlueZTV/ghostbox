@@ -230,6 +230,12 @@ impl AppState {
         let ratings: HashMap<String, i64> = self.db.kv_get_or("ratings", HashMap::new());
         let kept: Vec<String> = self.db.kv_get_or("kept", Vec::new());
         let hidden: Vec<String> = self.db.kv_get_or("hidden", Vec::new());
+        let since7d = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+            - 7 * 86_400_000;
+        let plays7d = self.db.play_counts_since(since7d);
         let fetch = self
             .fetch_status
             .read()
@@ -292,6 +298,7 @@ impl AppState {
                     "ratings": ratings,
                     "kept": kept,
                     "hidden": hidden,
+                    "plays7d": plays7d,
                 }
             }))
             .unwrap_or_else(|_| b"{}".to_vec())

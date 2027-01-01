@@ -417,6 +417,26 @@ function smartList(name) {
     if (!window.showHidden && hiddenSet.has(x.id)) return false;
     return true;
   });
+  if (rule.auto) {
+    const plays7 = (DATA.state && DATA.state.plays7d) || {};
+    const recRank = new Map();
+    ((DATA.state && DATA.state.recent) || []).forEach((id, i) => { if (!recRank.has(id)) recRank.set(id, i); });
+    const rated = (DATA.state && DATA.state.ratings) || {};
+    out = out.filter(x => (rated[x.id] || 0) !== -1);
+    if (rule.auto === "replay") {
+      out = out.filter(x => (plays[x.id] || 0) > 0).sort((a, b) => (plays[b.id] || 0) - (plays[a.id] || 0) || djScore(b.id) - djScore(a.id));
+    } else if (rule.auto === "repeat") {
+      out = out.filter(x => (plays7[x.id] || 0) > 0).sort((a, b) => (plays7[b.id] || 0) - (plays7[a.id] || 0) || (recRank.has(a.id) ? recRank.get(a.id) : 1e9) - (recRank.has(b.id) ? recRank.get(b.id) : 1e9));
+    } else if (rule.auto === "discover") {
+      if (!djModel && typeof ensureDjModel === "function") ensureDjModel();
+      out = out.filter(x => !(plays[x.id] > 0)).sort((a, b) => djScore(b.id) - djScore(a.id));
+    } else if (rule.auto === "fresh") {
+      const cut = Date.now() - 30 * 86400000;
+      out = out.filter(x => x.m && (x.m * 1000) >= cut).sort((a, b) => (b.m || 0) - (a.m || 0));
+    } else if (rule.auto === "fav") {
+      out = out.filter(x => favSet.has(x.id)).sort((a, b) => (plays[b.id] || 0) - (plays[a.id] || 0) || djScore(b.id) - djScore(a.id));
+    }
+  }
   if (rule.dj) {
     if (!djModel && typeof ensureDjModel === "function") ensureDjModel();
     out.sort((a, b) => djScore(b.id) - djScore(a.id));
@@ -1627,7 +1647,7 @@ function renderPlaylists() {
     `<button type="button" class="chip plchip ${plView === n ? "on" : ""}" data-pl="${esc(n)}">${esc(n)} (${(pls[n] || []).length})</button><button type="button" class="chip pldl" data-pldl="${esc(n)}" title="Save playlist offline" aria-label="Save playlist ${esc(n)} offline">↓</button>`
   ).join("");
   html += spls.map(s =>
-    `<button type="button" class="chip plchip spchip ${spView === s.name ? "on" : ""}" data-sp="${esc(s.name)}">Smart: ${esc(s.name)} (${smartList(s.name).length})</button><button type="button" class="chip pldl" data-spldl="${esc(s.name)}" title="Save smart playlist offline" aria-label="Save smart playlist ${esc(s.name)} offline">↓</button>`
+    `<button type="button" class="chip plchip spchip${s.rule && s.rule.auto ? " autochip" : ""} ${spView === s.name ? "on" : ""}" data-sp="${esc(s.name)}">${s.rule && s.rule.auto ? '<span class="auto-badge">AUTO</span>' : "Smart: "}${esc(s.name)} (${smartList(s.name).length})</button><button type="button" class="chip pldl" data-spldl="${esc(s.name)}" title="Save smart playlist offline" aria-label="Save smart playlist ${esc(s.name)} offline">↓</button>`
   ).join("");
   el.innerHTML = html || '<span style="color:var(--mut);font-size:12px">None yet</span>';
 }
@@ -3946,6 +3966,15 @@ $("#chainLoopBtn").onclick = () => { chainLoop = !chainLoop; syncChainUi(); show
     const rect = anchor.getBoundingClientRect();
     toolsMenu.hidden = false;
     const mw = 184;
+    if (window.matchMedia("(max-width: 768px)").matches) {
+      // Mobile: the menu is part of the page flow so it scrolls with the page
+      toolsMenu.classList.add("mob-flow");
+      const left = Math.max(8, Math.min(window.innerWidth - mw - 8, rect.right - mw));
+      toolsMenu.style.left = (left + window.scrollX) + "px";
+      toolsMenu.style.top = (rect.bottom + 6 + window.scrollY) + "px";
+      return;
+    }
+    toolsMenu.classList.remove("mob-flow");
     const left = Math.min(Math.max(8, rect.right - mw), window.innerWidth - mw - 8);
     const top = Math.min(rect.bottom + 6, window.innerHeight - 210);
     toolsMenu.style.left = left + "px";
@@ -5289,22 +5318,25 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
   }
 
   // ---- Loudness scan ----
-  const lb = $("#loudBtn");
-  if (lb) {
-    const syncLoudLabel = d => {
-      lb.textContent = d.running ? `Loudness Scan: running (${d.left} left) — click to stop` : (d.left > 0 ? `Loudness Scan (${d.left} left)` : "Loudness Scan (done)");
-    };
-    fetch("/api/rgscan").then(r => r.json()).then(syncLoudLabel).catch(() => {});
-    lb.onclick = async () => {
-      try {
-        const cur = await (await fetch("/api/rgscan")).json();
-        const act = cur.running ? "stop" : "start";
-        const d = await (await fetch("/api/rgscan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: act }) })).json();
-        syncLoudLabel(d);
-        showToast(act === "start" ? `Loudness scan started: ${d.left} of ${d.total} left` : "Loudness scan stopped");
-      } catch (e) { showToast("Loudness scan request failed"); }
-    };
-  }
+  // ---- Background loudness scan (auto-runs; status + pause inside Library Cleanup) ----
+  const rgToggle = $("#rgToggle");
+  window.syncRgStatus = async function () {
+    try {
+      const d = await (await fetch("/api/rgscan")).json();
+      const st = $("#rgStatus");
+      if (st) st.textContent = d.left > 0
+        ? `Background loudness scan: ${d.total - d.left}/${d.total} done, ${d.left} left`
+        : "Background loudness scan: complete";
+      if (rgToggle) rgToggle.textContent = d.running ? "Pause" : "Resume";
+    } catch (e) {}
+  };
+  if (rgToggle) rgToggle.onclick = async () => {
+    try {
+      const d0 = await (await fetch("/api/rgscan")).json();
+      await fetch("/api/rgscan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: d0.running ? "stop" : "start" }) });
+      window.syncRgStatus();
+    } catch (e) {}
+  };
 
   // ---- Library cleanup dialog ----
   const cd = $("#cleanupdlg");
@@ -5321,7 +5353,7 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
       const f = (($("#clTitle") && $("#clTitle").value) || "").trim();
       return (v ? "&creator=" + encodeURIComponent(v) : "") + (f ? "&find=" + encodeURIComponent(f) : "");
     };
-    window.openCleanupTools = () => { fillCreators(); $("#clResults").innerHTML = ""; cd.showModal(); };
+    window.openCleanupTools = () => { fillCreators(); $("#clResults").innerHTML = ""; cd.showModal(); if (window.syncRgStatus) window.syncRgStatus(); };
     async function loadDupes() {
       const box = $("#clResults");
       box.innerHTML = '<div class="cl-row">Scanning…</div>';
@@ -5397,3 +5429,46 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
   if (cv2) cv2.onclick = () => exportCaps("vtt");
 })();
 
+  // ---- Auto playlists (computed live, like YT Music mixes) ----
+  const AUTO_TYPES = [
+    { id: "replay", name: "Replay Mix", desc: "Most-played tracks overall" },
+    { id: "repeat", name: "On Repeat", desc: "Most-played in the last 7 days" },
+    { id: "discover", name: "Discover Mix", desc: "Unplayed picks from your DJ model" },
+    { id: "fav", name: "Favourites Mix", desc: "Your favourites, most-played first" },
+    { id: "fresh", name: "Fresh Mix", desc: "Added in the last 30 days" }
+  ];
+  window.AUTO_TYPES = AUTO_TYPES;
+  const ad = $("#autodlg");
+  const openAuto = () => {
+      const box = $("#autoList");
+      box.innerHTML = AUTO_TYPES.map(t => {
+        const ex = spls.find(s => s.rule && s.rule.auto === t.id);
+        const n = ex ? smartList(ex.name).length : 0;
+        return `<label class="auto-row"><input type="checkbox" class="gb-switch" data-auto="${t.id}" ${ex ? "checked" : ""}><span>${t.name}${ex ? ` <span style="color:var(--mut, #8a84a0)">(${n})</span>` : ""}<small>${t.desc}</small></span></label>`;
+      }).join("");
+      const anyLim = (AUTO_TYPES.map(t => spls.find(s => s.rule && s.rule.auto === t.id)).find(s => s && s.rule.limit) || {}).rule;
+      const sz = anyLim && anyLim.limit ? String(anyLim.limit) : "50";
+      if (["25", "50", "75", "100"].includes(sz)) $("#autoSize").value = sz;
+      if (ad) ad.showModal();
+    };
+    if (ad) {
+    $("#autoCancel").onclick = () => ad.close();
+    $("#autoOk").onclick = async () => {
+      const size = parseInt($("#autoSize").value) || 50;
+      const boxes = [...document.querySelectorAll("#autoList [data-auto]")];
+      for (const b of boxes) {
+        const t = AUTO_TYPES.find(x => x.id === b.dataset.auto);
+        const ex = spls.find(s => s.rule && s.rule.auto === t.id);
+        if (b.checked) {
+          await smartAction({ action: ex ? "update" : "create", name: t.name, rule: { auto: t.id, limit: size } });
+        } else if (ex) {
+          await smartAction({ action: "delete", name: ex.name });
+        }
+      }
+      ad.close();
+      invalidateList();
+      render(true);
+      showToast("Auto playlists updated");
+    };
+  }
+  if ($("#autoBtn")) $("#autoBtn").onclick = openAuto;

@@ -1,3 +1,10 @@
+# GhostBox 0.11.0
+
+- **Auto playlists** (`+ Auto` button): YouTube-Music-style mixes computed live from your listening — **Replay Mix** (most played overall), **On Repeat** (most played in the last 7 days, from new `plays7d` state), **Discover Mix** (unplayed picks from the DJ model), **Favourites Mix** and **Fresh Mix** (added in the last 30 days). Chips carry an **AUTO** badge; tick/untick in the + Auto dialog to enable or remove; size selectable in 25-track steps up to 100; each has the usual ↓ offline button.
+- **Loudness scan is now a background thing**: runs automatically while files are unmeasured (no Tools button); status and Pause/Resume live in Tools → Library Cleanup. `GET /api/rgscan` reports progress.
+- **Mobile Tools menu scrolls with the page**: on ≤768 px it renders in page flow instead of fixed positioning, so long menus can be scrolled.
+- Service worker v68.
+
 # GhostBox 0.10.1
 
 - **Fixed the accent theme defaults**: the accent-token refactor left self-referencing CSS variables (`--acc: var(--acc)`) in all three `:root` blocks, which made custom properties resolve to nothing. Restored `--acc: #a875ff` and `--acc-hi: #c49dff`, so the default purple accent (buttons, brand "oo" letters, star, scrollbar) and the cool/purple highlights are back. Service worker v66.

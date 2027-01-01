@@ -11,7 +11,7 @@
 <link rel="icon" href="/icon-192.png?v=2">
 <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=2">
 <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png?v=2">
-<link rel="stylesheet" href="/app.css?v=66">
+<link rel="stylesheet" href="/app.css?v=67">
 <script>
 /* accent colour before first paint (set from Tools > Accent Colour) */
 try {
@@ -183,7 +183,6 @@ try {
   <button id="nerdBtn" type="button" role="menuitem" aria-pressed="false">Nerd EQ: Off</button>
   <button id="smartBtn" type="button" role="menuitem" aria-pressed="true">Smart Shuffle: On</button>
   <button id="accentBtn" type="button" role="menuitem">Accent Colour</button>
-  <button id="loudBtn" type="button" role="menuitem">Loudness Scan</button>
   <button id="hiddenBtn" type="button" role="menuitem" aria-pressed="false">Show Hidden: Off</button>
   <button id="cleanupBtn" type="button" role="menuitem">Library Cleanup</button>
   <button id="titleBtn" type="button" role="menuitem" aria-pressed="true">Title Shows Track: On</button>
@@ -202,6 +201,7 @@ try {
   <button id="newpl" class="pl-act" type="button">+ New</button>
   <button id="newsmart" class="pl-act" type="button">+ Smart</button>
   <button id="newdjmix" class="pl-act" type="button">+ DJ Mix</button>
+  <button id="autoBtn" class="pl-act" type="button">+ Auto</button>
   <span id="plviewinfo"></span>
 </div>
 
@@ -659,6 +659,7 @@ try {
 <dialog id="cleanupdlg" class="blood-dlg">
   <div class="dlg-kicker">09 / Cleanup</div>
   <h3>Library Cleanup</h3>
+  <div class="cl-rgrow"><span id="rgStatus">Background loudness scan: …</span><button id="rgToggle" class="mini" type="button">Pause</button></div>
   <select id="clCreator" class="fsel"><option value="">All Creators</option></select>
   <input id="clTitle" placeholder="Title contains (optional)" autocomplete="off">
   <div class="dlgbtns">
@@ -669,6 +670,27 @@ try {
   <div class="dlgbtns"><button id="clClose" class="primary" type="button">Close</button></div>
 </dialog>
 
-<script src="/app.js?v=66"></script>
+
+<dialog id="autodlg" class="blood-dlg">
+  <div class="dlg-kicker">02 / Auto</div>
+  <h3>Auto Playlists</h3>
+  <p class="backup-note">Updated automatically from your listening. Tick to enable, untick to remove.</p>
+  <div id="autoList" class="auto-list"></div>
+  <div class="sgrid-nums">
+    <label class="auto-size-lbl">Tracks per auto playlist
+      <select id="autoSize" class="fsel">
+        <option value="25">25</option>
+        <option value="50" selected>50</option>
+        <option value="75">75</option>
+        <option value="100">100</option>
+      </select>
+    </label>
+  </div>
+  <div class="dlgbtns">
+    <button id="autoCancel" class="ghost" type="button">Cancel</button>
+    <button id="autoOk" class="primary" type="button">Save</button>
+  </div>
+</dialog>
+<script src="/app.js?v=68"></script>
 </body>
 </html>

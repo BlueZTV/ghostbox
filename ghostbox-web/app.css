@@ -3757,3 +3757,15 @@ body.offline-mode #newbar, body.offline-mode #resumebar { opacity: 0.5; }
 .cl-row .cl-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cl-row .mini { flex-shrink: 0; }
 .cap-act { display: flex; gap: 6px; margin-bottom: 6px; }
+
+/* ---- auto playlists ---- */
+.auto-badge { display: inline-block; font: 700 8.5px/1 var(--mono); letter-spacing: 0.08em; padding: 2px 4px; margin-right: 4px; border-radius: 3px; background: var(--acc-dim, rgba(168,117,255,0.14)); color: var(--acc-hi, #c49dff); border: 1px solid var(--acc-ring, rgba(168,117,255,0.42)); vertical-align: middle; }
+.auto-list { display: grid; gap: 8px; margin: 10px 0; }
+.auto-row { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--line, #232230); border-radius: 6px; font-size: 12px; }
+.auto-row small { display: block; color: var(--mut, #837f99); font-size: 11px; }
+.auto-size-lbl { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--mut, #837f99); width: 100%; }
+.auto-size-lbl select { width: 90px; }
+.cl-rgrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line, #232230); margin-bottom: 8px; font-size: 12px; color: var(--fg-2, #b9b6c9); }
+@media (max-width: 768px) {
+  .tools-menu.mob-flow { position: absolute; right: auto; }
+}

@@ -63,14 +63,15 @@ pub fn spawn_loudness_worker(state: AppState) {
     std::thread::spawn(move || {
         let mut since_reload = 0;
         loop {
-            let running = state.db.kv_get_or::<i64>("rgscan", 0) == 1;
-            if !running {
+            // Always on in the background unless explicitly paused from the cleanup dialog
+            let paused = state.db.kv_get_or::<i64>("rgscan", 1) == 0;
+            if paused {
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             }
             let batch = state.db.rg_pending(4);
             if batch.is_empty() {
-                state.db.kv_set("rgscan", &0i64);
+                std::thread::sleep(Duration::from_secs(60));
                 continue;
             }
             for (id, path) in batch {

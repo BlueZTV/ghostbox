@@ -1517,7 +1517,7 @@ struct RgActionBody {
 }
 
 async fn api_rgscan_get(State(st): State<AppState>) -> Response {
-    let running = st.db.kv_get_or::<i64>("rgscan", 0) == 1;
+    let running = st.db.kv_get_or::<i64>("rgscan", 1) == 1;
     let (left, total) = st.db.rg_counts();
     json_no_cache(json!({"ok": true, "running": running, "left": left, "total": total}))
 }
@@ -1531,7 +1531,7 @@ async fn api_rgscan_post(State(st): State<AppState>, body: Option<Json<RgActionB
     } else if action == "stop" {
         st.db.kv_set("rgscan", &0i64);
     }
-    let running = st.db.kv_get_or::<i64>("rgscan", 0) == 1;
+    let running = st.db.kv_get_or::<i64>("rgscan", 1) == 1;
     let (left, total) = st.db.rg_counts();
     json_no_cache(json!({"ok": true, "running": running, "left": left, "total": total}))
 }

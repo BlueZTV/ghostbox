@@ -531,6 +531,26 @@ impl Db {
         })
     }
 
+    /// Start-event counts per track since a timestamp (ms) — powers the On Repeat auto playlist.
+    pub fn play_counts_since(&self, since_ms: i64) -> std::collections::HashMap<String, i64> {
+        self.with_conn(|conn| {
+            let mut out = std::collections::HashMap::new();
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT id, COUNT(*) FROM playback_events
+                 WHERE event = 'start' AND ts >= ?1 GROUP BY id",
+            ) {
+                if let Ok(it) = stmt.query_map(params![since_ms], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                }) {
+                    for (id, n) in it.flatten() {
+                        out.insert(id, n);
+                    }
+                }
+            }
+            out
+        })
+    }
+
     pub fn kv_get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
         self.with_conn(|conn| {
             let raw: Option<String> = conn
