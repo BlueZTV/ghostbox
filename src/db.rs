@@ -105,6 +105,12 @@ impl Db {
         )?;
         let _ = conn.execute("ALTER TABLE files ADD COLUMN rg_gain REAL", []);
         let _ = conn.execute("ALTER TABLE files ADD COLUMN rg_peak REAL", []);
+        // loudness-scan bookkeeping (ReplayGain may also come from tags; the scanner
+        // writes rg_scanned=0 rows here when the tag is absent)
+        let _ = conn.execute(
+            "ALTER TABLE files ADD COLUMN rg_scanned INTEGER DEFAULT 0",
+            [],
+        );
         // orphan waveform rows (files that were renamed/removed) are never read
         let _ = conn.execute(
             "DELETE FROM waveforms WHERE id NOT IN (SELECT id FROM files)",
@@ -404,6 +410,124 @@ impl Db {
                 out = it.filter_map(|r| r.ok()).collect();
             }
             out
+        })
+    }
+
+    // ---- Loudness scan (ReplayGain for files without tags) ----
+
+    pub fn rg_counts(&self) -> (i64, i64) {
+        self.with_conn(|conn| {
+            let left = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM files WHERE dur > 0 AND (rg_scanned IS NULL OR rg_scanned = 0)",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap_or(0);
+            let total = conn
+                .query_row("SELECT COUNT(*) FROM files WHERE dur > 0", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap_or(0);
+            (left, total)
+        })
+    }
+
+    /// Next batch of files that still need a loudness measurement.
+    pub fn rg_pending(&self, limit: i64) -> Vec<(String, String)> {
+        self.with_conn(|conn| {
+            let mut out = Vec::new();
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT id, path FROM files
+                 WHERE dur > 0 AND (rg_scanned IS NULL OR rg_scanned = 0)
+                 ORDER BY mtime DESC LIMIT ?1",
+            ) else {
+                return out;
+            };
+            let rows = stmt.query_map(params![limit], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            });
+            if let Ok(it) = rows {
+                out = it.filter_map(|r| r.ok()).collect();
+            }
+            out
+        })
+    }
+
+    /// Store the measured gain (None when measurement failed) and mark the file done.
+    pub fn rg_mark(&self, id: &str, gain: Option<f64>) {
+        self.with_conn(|conn| {
+            let _ = conn.execute(
+                "UPDATE files SET rg_gain = COALESCE(?2, rg_gain), rg_scanned = 1 WHERE id = ?1",
+                params![id, gain],
+            );
+        });
+    }
+
+    // ---- Playback-event derived heatmaps + library cleanup ----
+
+    /// Raw stop-event metadata for one track (bucket heatmaps are derived from these).
+    pub fn stop_bucket_metas(&self, id: &str, limit: i64) -> Vec<String> {
+        self.with_conn(|conn| {
+            let mut out = Vec::new();
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT meta FROM playback_events
+                 WHERE id = ?1 AND event = 'stop' AND meta IS NOT NULL
+                 ORDER BY seq DESC LIMIT ?2",
+            ) else {
+                return out;
+            };
+            let rows = stmt.query_map(params![id, limit], |r| r.get::<_, Option<String>>(0));
+            if let Ok(it) = rows {
+                for s in it.filter_map(|r| r.ok()).flatten() {
+                    out.push(s);
+                }
+            }
+            out
+        })
+    }
+
+    /// (id, title, creator, dur) briefs, optionally for one creator (cleanup tools).
+    pub fn file_briefs(&self, creator: Option<&str>) -> Vec<(String, String, String, f64, i64)> {
+        self.with_conn(|conn| {
+            let map = |r: &rusqlite::Row| -> rusqlite::Result<(String, String, String, f64, i64)> {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            };
+            let mut out = Vec::new();
+            if let Some(c) = creator {
+                if let Ok(mut stmt) = conn.prepare(
+                    "SELECT id, title, creator, COALESCE(dur,0), COALESCE(has_art,0)
+                     FROM files WHERE creator = ?1",
+                ) {
+                    if let Ok(it) = stmt.query_map(params![c], map) {
+                        out = it.filter_map(|r| r.ok()).collect();
+                    }
+                }
+            } else if let Ok(mut stmt) = conn.prepare(
+                "SELECT id, title, creator, COALESCE(dur,0), COALESCE(has_art,0) FROM files",
+            ) {
+                if let Ok(it) = stmt.query_map([], map) {
+                    out = it.filter_map(|r| r.ok()).collect();
+                }
+            }
+            out
+        })
+    }
+
+    /// Remove a file's DB row; returns the stored library path for the caller to trash.
+    pub fn remove_file_row(&self, id: &str) -> Option<String> {
+        self.with_conn(|conn| {
+            let path: Option<String> = conn
+                .query_row("SELECT path FROM files WHERE id = ?1", params![id], |r| {
+                    r.get(0)
+                })
+                .optional()
+                .ok()
+                .flatten();
+            if path.is_some() {
+                let _ = conn.execute("DELETE FROM files WHERE id = ?1", params![id]);
+            }
+            path
         })
     }
 

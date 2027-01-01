@@ -11,6 +11,8 @@ let selectMode = false, selectedIds = new Set(), batchPlMode = false;
 let samplesOpen = false;
 let sleepMode = "off"; // off | timer | eot
 let favSet = new Set();
+let keptSet = new Set(), hiddenSet = new Set();
+let heatCache = new Map(), heatId = null, heatBins = null;
 let ratings = new Map();
 let cur = null;
 // play navigation history (for the Back / previous-track button)
@@ -264,6 +266,8 @@ async function boot() {
   }
 
   favSet = new Set(DATA.state.favs || []);
+  keptSet = new Set(DATA.state.kept || []);
+  hiddenSet = new Set(DATA.state.hidden || []);
   ratings = new Map(Object.entries(DATA.state.ratings || {}));
   pls = DATA.state.playlists || {};
   spls = DATA.state.smartplaylists || [];
@@ -406,15 +410,24 @@ function smartList(name) {
     if (rule.never && (plays[x.id] || 0) > 0) return false;
     if (rule.min && (x.dur || 0) < rule.min * 60) return false;
     if (rule.max && (x.dur || 0) > rule.max * 60) return false;
+    if (rule.tag && !(tagsMap[x.id] || []).includes(rule.tag)) return false;
+    if (rule.thumb && ((DATA.state.ratings || {})[x.id] || 0) !== rule.thumb) return false;
+    if (rule.plays && (plays[x.id] || 0) < rule.plays) return false;
+    if (rule.added && x.m && (Date.now() - x.m * 1000) > rule.added * 86400000) return false;
+    if (!window.showHidden && hiddenSet.has(x.id)) return false;
     return true;
   });
+  if (rule.dj) {
+    if (!djModel && typeof ensureDjModel === "function") ensureDjModel();
+    out.sort((a, b) => djScore(b.id) - djScore(a.id));
+  }
   if (rule.limit && rule.limit > 0) out = out.slice(0, rule.limit);
   return out;
 }
 
 function currentList() {
   const s = ($("#sort") && $("#sort").value) || "default";
-  const key = `${plView||""}|${spView||""}|${fCreator}|${fCat}|${fTag}|${fFav?1:0}|${fUnplayed?1:0}|${fOffline?1:0}|${q}|${s}|${offlineMode?1:0}`;
+  const key = `${plView||""}|${spView||""}|${fCreator}|${fCat}|${fTag}|${fFav?1:0}|${fUnplayed?1:0}|${fOffline?1:0}|${window.fInbox?1:0}|${window.showHidden?1:0}|${q}|${s}|${offlineMode?1:0}`;
   if (cachedList && cachedListKey === key) return cachedList;
 
   let list;
@@ -435,6 +448,8 @@ function currentList() {
       if (fUnplayed && (DATA.state.plays[x.id] || 0) > 0) continue;
       if (fOffline && !offlineIds.has(x.id)) continue;
       if (fTag && !(tagsMap[x.id] || []).includes(fTag)) continue;
+      if (!window.showHidden && hiddenSet.has(x.id)) continue;
+      if (window.fInbox && ((DATA.state.plays[x.id] || 0) > 0 || keptSet.has(x.id) || hiddenSet.has(x.id))) continue;
       if (ql && !x._s.includes(ql)) continue;
       list.push(x);
     }
@@ -493,6 +508,7 @@ function cardHTML(x) {
         ${plView
           ? '<button class="mini plrm" type="button" title="Remove from playlist">✕ Remove</button>'
           : '<button class="mini qnext" type="button" title="Play next">Next</button><button class="mini qadd" type="button" title="Add to queue">+ Queue</button><button class="mini pladd" type="button" title="Add to playlist">+ Playlist</button>'}
+        ${window.fInbox ? '<button class="mini inboxk" type="button" title="Keep (dismiss from inbox)">Keep</button><button class="mini inboxh" type="button" title="Hide from lists">Hide</button>' : ''}
         <button class="mini dl dlmenu${offlineIds.has(x.id) ? " off-ok" : ""}" type="button" data-dl-id="${x.id}" aria-haspopup="menu" aria-expanded="false" title="${offlineIds.has(x.id) ? "Download options — saved offline" : "Download options"}">↓</button>
       </div>
     </div>
@@ -528,6 +544,7 @@ function clearAllFilters() {
 }
 
 function render(reset) {
+  setTimeout(() => { try { if (typeof updateInboxCount === "function") updateInboxCount(); } catch (e) {} }, 0);
   const list = currentList();
   const g = $("#grid");
   $("#count").textContent = DATA.items.length.toLocaleString() + " Tracks";
@@ -677,6 +694,10 @@ $("#grid").addEventListener("click", async e => {
     toggleOfflineTrack(id, offBtn);
     return;
   }
+  const kbtn = e.target.closest(".inboxk");
+  if (kbtn) { e.stopPropagation(); markInbox(id, "kept", true); return; }
+  const hbtn = e.target.closest(".inboxh");
+  if (hbtn) { e.stopPropagation(); markInbox(id, "hidden", true); return; }
   const dlBtn = e.target.closest(".dlmenu");
   if (dlBtn) {
     e.stopPropagation();
@@ -966,6 +987,7 @@ function play(x, pos) {
   if (prevId && x && prevId !== x.id) telFinalize(prevId, audio.currentTime);
   cur = x;
   endHoldArmed = false;
+  if (typeof loadHeat === "function") loadHeat(x.id);
   if (!navSuppress) {
     navHist = navHist.slice(0, navPos + 1);
     if (navHist[navHist.length - 1] !== x.id) navHist.push(x.id);
@@ -1699,10 +1721,16 @@ $("#newsmart").onclick = () => {
     el.innerHTML = `<option value="">${label}</option>` + opts.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join("");
   };
   fill(sc, crs, "Any Creator"); fill(sk, cats, "Any Category");
-  ["smname", "smmin", "smmax", "smlimit"].forEach(i => $("#" + i).value = "");
-  $("#smnever").checked = false; $("#smfav").checked = false;
+  ["smname", "smmin", "smmax", "smlimit", "smtag", "smplays", "smadded"].forEach(i => { const el = $("#" + i); if (el) el.value = ""; });
+  $("#smthumb").value = "";
+  $("#smnever").checked = false; $("#smfav").checked = false; $("#smdj").checked = false;
   const d = $("#smartdlg");
   if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", "");
+};
+$("#newdjmix").onclick = async () => {
+  const nm = "DJ Mix " + new Date().toLocaleDateString();
+  await smartAction({ action: "create", name: nm, rule: { dj: true, limit: 25 } });
+  showToast(`Saved dynamic DJ mix "${nm}"`);
 };
 $("#smcancel").onclick = () => $("#smartdlg").close();
 $("#smok").onclick = async () => {
@@ -1715,7 +1743,12 @@ $("#smok").onclick = async () => {
     max: parseFloat($("#smmax").value) || undefined,
     limit: parseInt($("#smlimit").value) || undefined,
     never: $("#smnever").checked || undefined,
-    fav: $("#smfav").checked || undefined
+    fav: $("#smfav").checked || undefined,
+    tag: $("#smtag").value.trim() || undefined,
+    thumb: parseInt($("#smthumb").value) || undefined,
+    plays: parseInt($("#smplays").value) || undefined,
+    added: parseInt($("#smadded").value) || undefined,
+    dj: $("#smdj").checked || undefined
   };
   await smartAction({ action: "create", name, rule });
   $("#smartdlg").close();
@@ -3376,6 +3409,7 @@ function drawWaveform() {
   const n = bins.length;
   const gap = 1;
   const bw = Math.max(1, (W - gap * (n - 1)) / n);
+  const heat = (cur && heatId === cur.id && heatBins && heatBins.length) ? heatBins : null;
   for (let i = 0; i < n; i++) {
     const f = (i + 0.5) / n;
     const amp = Math.min(Math.max(bins[i], 0.08), 1);
@@ -3384,6 +3418,14 @@ function drawWaveform() {
     const inLoop = hasLoop && f >= aFrac && f <= bFrac;
     const barStart = i / n, barEnd = (i + 1) / n;
     const x = i * (bw + gap);
+    if (heat) {
+      const hi = Math.min(99, Math.floor(f * 100));
+      const h = heat[hi] || 0;
+      if (h > 0.12) {
+        ctx.fillStyle = "rgba(255,105,180," + (0.10 + 0.34 * h).toFixed(3) + ")";
+        ctx.fillRect(x - 0.5, y - 2, bw + 1, barH + 4);
+      }
+    }
     const playedFrac = Math.min(Math.max((playFrac - barStart) / (barEnd - barStart), 0), 1);
     if (inLoop) {
       ctx.fillStyle = "rgba(196, 157, 255, 0.58)";
@@ -5129,3 +5171,229 @@ window.addEventListener("resize", () => { if (npOpen) { applyArtFit(); syncArtTr
 const _origSyncNpMeta = syncNowPlayingMeta;
 syncNowPlayingMeta = function() { _origSyncNpMeta.apply(this, arguments); applyArtFit(); syncArtTransform(); };
 setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
+// ======================= accent colour, heatmap, inbox, loudness, cleanup, captions export =======================
+(function () {
+  // ---- Accent colour (per device) ----
+  const ACC_VARS = ["--acc", "--acc-hi", "--acc-dim", "--acc-ring", "--acc-rgb"];
+  function hexToRgb(h) {
+    const m = /^#([0-9a-f]{6})$/i.exec(h || "");
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [n >> 16, (n >> 8) & 255, n & 255];
+  }
+  function setAccent(hex) {
+    const rgb = hexToRgb(hex);
+    if (!rgb) return false;
+    const [r, g, b] = rgb;
+    const s = document.documentElement.style;
+    s.setProperty("--acc", hex.toLowerCase());
+    s.setProperty("--acc-rgb", r + "," + g + "," + b);
+    s.setProperty("--acc-hi", "rgb(" + Math.min(255, r + 52) + "," + Math.min(255, g + 52) + "," + Math.min(255, b + 52) + ")");
+    s.setProperty("--acc-dim", "rgba(" + r + "," + g + "," + b + ",0.14)");
+    s.setProperty("--acc-ring", "rgba(" + r + "," + g + "," + b + ",0.42)");
+    return true;
+  }
+  function clearAccent() { ACC_VARS.forEach(v => document.documentElement.style.removeProperty(v)); }
+  function rgbToHex(r, g, b) {
+    return "#" + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+  }
+  function syncAccentUi(hex) {
+    const rgb = hexToRgb(hex) || [168, 107, 255];
+    const c = $("#accColor");
+    if (c) c.value = rgbToHex(rgb[0], rgb[1], rgb[2]);
+    ["accR", "accG", "accB"].forEach((id, i) => { const el = $("#" + id); if (el) el.value = rgb[i]; });
+  }
+  function accentLive(hex) {
+    if (!setAccent(hex)) return;
+    syncAccentUi(hex);
+    try { localStorage.setItem("gbaccent", hex.toLowerCase()); } catch (e) {}
+  }
+  const PRESETS = ["#a86bff", "#ff4fd8", "#ff5c6c", "#ff8c42", "#ffd166", "#4fffb0", "#4fb7ff", "#f5f5f7"];
+  window.openAccentTools = () => {
+    const ps = $("#accPresets");
+    if (ps && !ps.childElementCount) {
+      ps.innerHTML = PRESETS.map(h => `<button type="button" data-hex="${h}" title="${h}" style="background:${h}"></button>`).join("");
+      ps.onclick = e => { const b = e.target.closest("[data-hex]"); if (b) accentLive(b.dataset.hex); };
+    }
+    let curHex = "#a86bff";
+    try { const v = localStorage.getItem("gbaccent"); if (v && hexToRgb(v)) curHex = v; } catch (e) {}
+    syncAccentUi(curHex);
+    const d = $("#accentdlg");
+    if (d) d.showModal();
+  };
+  const dlg = $("#accentdlg");
+  if (dlg) {
+    $("#accColor").addEventListener("input", e => accentLive(e.target.value));
+    ["accR", "accG", "accB"].forEach(id => {
+      const el = $("#" + id);
+      if (el) el.addEventListener("input", () => accentLive(rgbToHex(+$("#accR").value, +$("#accG").value, +$("#accB").value)));
+    });
+    $("#accReset").onclick = () => {
+      clearAccent();
+      try { localStorage.removeItem("gbaccent"); } catch (e) {}
+      showToast("Accent colour reset");
+      dlg.close();
+    };
+    $("#accOk").onclick = () => dlg.close();
+  }
+  const ab = $("#accentBtn");
+  if (ab) ab.onclick = () => { if (typeof closeToolsMenu === "function") closeToolsMenu(); window.openAccentTools(); };
+
+  // ---- Replay heatmap ----
+  window.loadHeat = async function (id) {
+    heatId = id;
+    const cached = heatCache.get(id);
+    if (cached) { heatBins = cached; drawWaveform(); return; }
+    heatBins = null;
+    try {
+      const r = await fetch("/api/heatmap?id=" + encodeURIComponent(id));
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d && d.ok && Array.isArray(d.bins)) {
+        heatCache.set(id, d.bins);
+        if (heatId === id) { heatBins = d.bins; drawWaveform(); }
+      }
+    } catch (e) {}
+  };
+
+  // ---- Triage inbox ----
+  const ic = $("#inboxChip");
+  if (ic) ic.onclick = () => { window.fInbox = !window.fInbox; if (typeof invalidateList === "function") invalidateList(); render(true); };
+  window.updateInboxCount = function () {
+    const el = $("#inboxChip");
+    if (!el) return;
+    const plays = (DATA.state && DATA.state.plays) || {};
+    let n = 0;
+    for (const x of DATA.items) if (!(plays[x.id] > 0) && !keptSet.has(x.id) && !hiddenSet.has(x.id)) n++;
+    el.textContent = "Inbox (" + n + ")";
+    el.classList.toggle("on", !!window.fInbox);
+  };
+  window.markInbox = async function (id, kind, on) {
+    const set = kind === "hidden" ? hiddenSet : keptSet;
+    if (on) set.add(id); else set.delete(id);
+    try {
+      await fetch("/api/mark?kind=" + kind + "&id=" + encodeURIComponent(id) + "&on=" + (on ? 1 : 0));
+    } catch (e) {}
+    if (typeof invalidateList === "function") invalidateList();
+    render(true);
+    showToast(kind === "hidden" ? (on ? "Hidden from lists" : "Unhidden") : (on ? "Kept (left inbox)" : "Back in inbox"));
+  };
+  const hb = $("#hiddenBtn");
+  if (hb) {
+    const syncHiddenBtn = () => {
+      hb.textContent = "Show Hidden: " + (window.showHidden ? "On" : "Off");
+      hb.setAttribute("aria-pressed", window.showHidden ? "true" : "false");
+    };
+    syncHiddenBtn();
+    hb.onclick = () => { window.showHidden = !window.showHidden; syncHiddenBtn(); if (typeof invalidateList === "function") invalidateList(); render(true); };
+  }
+
+  // ---- Loudness scan ----
+  const lb = $("#loudBtn");
+  if (lb) {
+    const syncLoudLabel = d => {
+      lb.textContent = d.running ? `Loudness Scan: running (${d.left} left) — click to stop` : (d.left > 0 ? `Loudness Scan (${d.left} left)` : "Loudness Scan (done)");
+    };
+    fetch("/api/rgscan").then(r => r.json()).then(syncLoudLabel).catch(() => {});
+    lb.onclick = async () => {
+      try {
+        const cur = await (await fetch("/api/rgscan")).json();
+        const act = cur.running ? "stop" : "start";
+        const d = await (await fetch("/api/rgscan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: act }) })).json();
+        syncLoudLabel(d);
+        showToast(act === "start" ? `Loudness scan started: ${d.left} of ${d.total} left` : "Loudness scan stopped");
+      } catch (e) { showToast("Loudness scan request failed"); }
+    };
+  }
+
+  // ---- Library cleanup dialog ----
+  const cd = $("#cleanupdlg");
+  if (cd) {
+    const fillCreators = () => {
+      const sel = $("#clCreator");
+      if (!sel || sel.dataset.filled === "1") return;
+      const crs = [...new Set(DATA.items.map(x => x.creator))].sort();
+      sel.innerHTML = '<option value="">All Creators</option>' + crs.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+      sel.dataset.filled = "1";
+    };
+    const selVal = () => {
+      const v = $("#clCreator").value;
+      const f = (($("#clTitle") && $("#clTitle").value) || "").trim();
+      return (v ? "&creator=" + encodeURIComponent(v) : "") + (f ? "&find=" + encodeURIComponent(f) : "");
+    };
+    window.openCleanupTools = () => { fillCreators(); $("#clResults").innerHTML = ""; cd.showModal(); };
+    async function loadDupes() {
+      const box = $("#clResults");
+      box.innerHTML = '<div class="cl-row">Scanning…</div>';
+      const d = await (await fetch("/api/cleanup/dupes?limit=200" + selVal())).json();
+      const gs = d.groups || [];
+      if (!gs.length) { box.innerHTML = '<div class="cl-row">No duplicates found in this scope.</div>'; return; }
+      box.innerHTML = gs.map(g => `<div class="cl-grp"><h4>${esc(g.items[0].title)} <span style="color:var(--mut)">(${g.items.length})</span></h4>` +
+        g.items.map(it => `<div class="cl-row"><span class="cl-title" title="${esc(it.title)}">${esc(it.creator)} · ${fmt(it.dur || 0)}</span><button class="mini clplay" type="button" data-id="${it.id}">▶</button><button class="mini danger cldel" type="button" data-id="${it.id}">Delete</button></div>`).join("") + "</div>").join("");
+    }
+    async function loadNoArt() {
+      const box = $("#clResults");
+      box.innerHTML = '<div class="cl-row">Scanning…</div>';
+      const d = await (await fetch("/api/cleanup/missingart?limit=200" + selVal())).json();
+      const its = d.items || [];
+      box.innerHTML = `<div class="cl-row">${d.total || 0} files without art${d.total > its.length ? " (showing first " + its.length + ")" : ""}</div>` +
+        its.map(it => `<div class="cl-row"><span class="cl-title" title="${esc(it.title)}">${esc(it.creator)} · ${esc(it.title)}</span><button class="mini clplay" type="button" data-id="${it.id}">▶</button></div>`).join("");
+    }
+    $("#clDupes").onclick = loadDupes;
+    $("#clNoart").onclick = loadNoArt;
+    $("#clClose").onclick = () => cd.close();
+    $("#clResults").addEventListener("click", async e => {
+      const pl = e.target.closest(".clplay");
+      if (pl) { const x = byId.get(pl.dataset.id); if (x) play(x); return; }
+      const del = e.target.closest(".cldel");
+      if (del) {
+        const x = byId.get(del.dataset.id);
+        if (!x) return;
+        if (!confirm(`Move this file to trash?\n\n${x.title}`)) return;
+        del.disabled = true;
+        try {
+          const r = await fetch("/api/deletefile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: x.id }) });
+          const d = await r.json();
+          showToast(d.trashed ? "Moved to trash" : "Trashed row (file was already missing)");
+          await new Promise(r2 => setTimeout(r2, 700));
+          loadDupes();
+        } catch (err) { showToast("Delete failed"); del.disabled = false; }
+      }
+    });
+  }
+  const cb2 = $("#cleanupBtn");
+  if (cb2) cb2.onclick = () => { if (typeof closeToolsMenu === "function") closeToolsMenu(); window.openCleanupTools(); };
+
+  // ---- Captions export (.srt / .vtt) ----
+  function capTime(sec, vtt) {
+    const t = Math.max(0, sec || 0);
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = Math.floor(t % 60), ms = Math.round((t - Math.floor(t)) * 1000);
+    const hh = String(h).padStart(2, "0"), mm = String(m).padStart(2, "0"), ss = String(s).padStart(2, "0"), mmm = String(ms).padStart(3, "0");
+    return hh + ":" + mm + ":" + ss + (vtt ? "." : ",") + mmm;
+  }
+  function downloadText(name, text, mime) {
+    const blob = new Blob([text], { type: mime || "text/plain" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  }
+  function exportCaps(kind) {
+    if (!capSegs || !capSegs.length) { showToast("No captions loaded for this track"); return; }
+    const base = ((cur && cur.title) || "track").replace(/[^\w\- ]+/g, "").trim().slice(0, 60) || "track";
+    let out = "";
+    if (kind === "srt") {
+      out = capSegs.map((s, i) => `${i + 1}\n${capTime(s.s, false)} --> ${capTime(s.e, false)}\n${s.t}\n`).join("\n");
+      downloadText(base + ".srt", out, "application/x-subrip");
+    } else {
+      out = "WEBVTT\n\n" + capSegs.map(s => `${capTime(s.s, true)} --> ${capTime(s.e, true)}\n${s.t}\n`).join("\n");
+      downloadText(base + ".vtt", out, "text/vtt");
+    }
+  }
+  const cs = $("#capSrt"), cv2 = $("#capVtt");
+  if (cs) cs.onclick = () => exportCaps("srt");
+  if (cv2) cv2.onclick = () => exportCaps("vtt");
+})();
+

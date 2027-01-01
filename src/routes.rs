@@ -104,6 +104,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/rate", get(api_rate))
         .route("/api/dj", get(api_dj))
         .route("/api/dj/stats", get(api_dj_stats))
+        .route("/api/heatmap", get(api_heatmap))
+        .route("/api/mark", get(api_mark))
+        .route("/api/rgscan", get(api_rgscan_get).post(api_rgscan_post))
+        .route("/api/cleanup/dupes", get(api_cleanup_dupes))
+        .route("/api/cleanup/missingart", get(api_cleanup_missing))
+        .route("/api/deletefile", post(api_deletefile_post))
         .route("/api/captions", get(api_captions).post(api_captions_post))
         .route("/api/captions/pending", get(api_captions_pending))
         .route("/api/capsearch", get(api_capsearch))
@@ -1430,6 +1436,245 @@ async fn api_dj_stats(State(st): State<AppState>) -> Response {
         "came": came_n,
         "vias": vias,
     }))
+}
+
+/// Playback heatmap for a track: aggregate the 10 s listen buckets recorded in
+/// stop events into 100 bins shaped like the waveform.
+async fn api_heatmap(State(st): State<AppState>, Query(q): Query<IdQuery>) -> Response {
+    let id = q.id.unwrap_or_default();
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let dur = item.dur.max(1.0);
+    let metas = st.db.stop_bucket_metas(&id, 300);
+    let mut bins = vec![0.0f64; 100];
+    for m in &metas {
+        let Ok(v) = serde_json::from_str::<Value>(m) else {
+            continue;
+        };
+        let Some(map) = v.get("buckets").and_then(|b| b.as_object()) else {
+            continue;
+        };
+        for (k, val) in map {
+            let Some(bucket) = k.parse::<f64>().ok() else {
+                continue;
+            };
+            let sec = bucket * 10.0 + 5.0;
+            let frac = (sec / dur).clamp(0.0, 0.9999);
+            let idx = (frac * 100.0) as usize;
+            bins[idx] += val.as_f64().unwrap_or(0.0);
+        }
+    }
+    let max = bins.iter().cloned().fold(0.0f64, f64::max);
+    let out: Vec<f64> = if max > 0.0 {
+        bins.iter()
+            .map(|v| {
+                let n = (v / max).powf(0.6);
+                (n * 100.0).round() / 100.0
+            })
+            .collect()
+    } else {
+        bins
+    };
+    json_no_cache(json!({"ok": true, "bins": out, "plays": metas.len()}))
+}
+
+#[derive(Deserialize)]
+struct MarkQuery {
+    kind: Option<String>,
+    id: Option<String>,
+    on: Option<String>,
+}
+
+/// Triage marks: kind=kept (dismissed from the inbox) or kind=hidden (excluded from
+/// lists/shuffle/DJ until "Show hidden" is on).
+async fn api_mark(State(st): State<AppState>, Query(q): Query<MarkQuery>) -> Response {
+    let kind = match q.kind.as_deref() {
+        Some("hidden") => "hidden",
+        _ => "kept",
+    };
+    let id = q.id.unwrap_or_default();
+    if st.item_by_id(&id).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let on = q.on.as_deref().unwrap_or("1") == "1";
+    let list: Vec<String> = st.db.kv_update(kind, Vec::<String>::new(), |v| {
+        if on {
+            if !v.contains(&id) {
+                v.push(id.clone());
+            }
+        } else {
+            v.retain(|x| x != &id);
+        }
+    });
+    st.bump_revision();
+    json_no_cache(json!({"ok": true, "kind": kind, "n": list.len()}))
+}
+
+#[derive(Deserialize)]
+struct RgActionBody {
+    action: Option<String>,
+}
+
+async fn api_rgscan_get(State(st): State<AppState>) -> Response {
+    let running = st.db.kv_get_or::<i64>("rgscan", 0) == 1;
+    let (left, total) = st.db.rg_counts();
+    json_no_cache(json!({"ok": true, "running": running, "left": left, "total": total}))
+}
+
+async fn api_rgscan_post(State(st): State<AppState>, body: Option<Json<RgActionBody>>) -> Response {
+    let action = body
+        .and_then(|b| b.0.action)
+        .unwrap_or_else(|| "status".into());
+    if action == "start" {
+        st.db.kv_set("rgscan", &1i64);
+    } else if action == "stop" {
+        st.db.kv_set("rgscan", &0i64);
+    }
+    let running = st.db.kv_get_or::<i64>("rgscan", 0) == 1;
+    let (left, total) = st.db.rg_counts();
+    json_no_cache(json!({"ok": true, "running": running, "left": left, "total": total}))
+}
+
+fn dup_key(title: &str) -> String {
+    let mut out = String::new();
+    let mut prev_space = true;
+    for c in title.to_lowercase().chars() {
+        if c.is_alphanumeric() {
+            out.push(c);
+            prev_space = false;
+        } else if !prev_space {
+            out.push(' ');
+            prev_space = true;
+        }
+    }
+    out.trim().to_string()
+}
+
+#[derive(Deserialize)]
+struct CleanupQuery {
+    creator: Option<String>,
+    limit: Option<i64>,
+    find: Option<String>,
+}
+
+/// Duplicate groups (same normalised title and duration within ~1 s), optionally for one creator.
+async fn api_cleanup_dupes(State(st): State<AppState>, Query(q): Query<CleanupQuery>) -> Response {
+    let creator = q.creator.unwrap_or_default();
+    let c = if creator.is_empty() {
+        None
+    } else {
+        Some(creator.as_str())
+    };
+    let find = q.find.unwrap_or_default().to_lowercase();
+    let briefs = st.db.file_briefs(c);
+    let mut by_title: std::collections::HashMap<String, Vec<(f64, String, String)>> =
+        std::collections::HashMap::new();
+    for (id, title, cr, dur, _ha) in &briefs {
+        if !find.is_empty() && !title.to_lowercase().contains(&find) {
+            continue;
+        }
+        let k = dup_key(title);
+        if k.is_empty() {
+            continue;
+        }
+        by_title
+            .entry(k)
+            .or_default()
+            .push((*dur, id.clone(), cr.clone()));
+    }
+    let mut out: Vec<Value> = Vec::new();
+    for (k, mut v) in by_title {
+        if v.len() < 2 {
+            continue;
+        }
+        v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        // cluster entries whose durations are within ~1 s of each other
+        let mut clusters: Vec<Vec<(f64, String, String)>> = Vec::new();
+        for it in v {
+            if let Some(last) = clusters.last_mut() {
+                if (it.0 - last.last().map(|x| x.0).unwrap_or(it.0)).abs() <= 1.2 {
+                    last.push(it);
+                    continue;
+                }
+            }
+            clusters.push(vec![it]);
+        }
+        for cl in clusters {
+            if cl.len() < 2 {
+                continue;
+            }
+            let items: Vec<Value> = cl
+                .iter()
+                .map(|(dur, id, cr)| json!({"id": id, "title": k, "creator": cr, "dur": (dur * 10.0).round() / 10.0}))
+                .collect();
+            out.push(json!({"key": k, "items": items}));
+        }
+    }
+    out.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
+    out.truncate(200);
+    json_no_cache(json!({"ok": true, "groups": out, "files": briefs.len()}))
+}
+
+/// Files with no embedded/cover art, optionally for one creator.
+async fn api_cleanup_missing(
+    State(st): State<AppState>,
+    Query(q): Query<CleanupQuery>,
+) -> Response {
+    let creator = q.creator.unwrap_or_default();
+    let c = if creator.is_empty() {
+        None
+    } else {
+        Some(creator.as_str())
+    };
+    let limit = q.limit.unwrap_or(200).clamp(1, 1000);
+    let find = q.find.unwrap_or_default().to_lowercase();
+    let briefs = st.db.file_briefs(c);
+    let missing: Vec<Value> = briefs
+        .iter()
+        .filter(|(_, t, _, _, ha)| *ha == 0 && (find.is_empty() || t.to_lowercase().contains(&find)))
+        .map(|(id, title, cr, dur, _)| json!({"id": id, "title": title, "creator": cr, "dur": (dur * 10.0).round() / 10.0}))
+        .collect();
+    let total = missing.len();
+    let items: Vec<Value> = missing.into_iter().take(limit as usize).collect();
+    json_no_cache(json!({"ok": true, "total": total, "items": items}))
+}
+
+#[derive(Deserialize)]
+struct DeleteBody {
+    id: Option<String>,
+}
+
+/// Move one duplicate file out of the library into <data_dir>/trash/ and drop its row.
+async fn api_deletefile_post(
+    State(st): State<AppState>,
+    body: Option<Json<DeleteBody>>,
+) -> Response {
+    let id = body.and_then(|b| b.0.id).unwrap_or_default();
+    let Some(item) = st.item_by_id(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(path) = st.db.remove_file_row(&id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let p = std::path::PathBuf::from(&path);
+    let lib =
+        std::fs::canonicalize(&st.config.lib_dir).unwrap_or_else(|_| st.config.lib_dir.clone());
+    let pcan = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+    let mut trashed = false;
+    if pcan.starts_with(&lib) && p.exists() {
+        let trash_dir = st.config.data_dir.join("trash");
+        let _ = std::fs::create_dir_all(&trash_dir);
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("mp3");
+        let dest = trash_dir.join(format!("{}.{}", item.id, ext));
+        if std::fs::rename(&p, &dest).is_ok() || {
+            std::fs::copy(&p, &dest).is_ok() && std::fs::remove_file(&p).is_ok()
+        } {
+            trashed = true;
+        }
+    }
+    st.reload_index();
+    json_no_cache(json!({"ok": true, "id": id, "trashed": trashed}))
 }
 
 async fn security_headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {

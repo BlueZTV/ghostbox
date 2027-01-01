@@ -50,6 +50,7 @@ async fn main() {
         spawn_bg_workers(state.clone());
         spawn_backup_worker(state.clone());
         ghostbox::captions::spawn_captions_worker(db.clone());
+        ghostbox::loudness::spawn_loudness_worker(state.clone());
     }
 
     let app = build_router(state);

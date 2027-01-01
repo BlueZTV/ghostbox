@@ -3,6 +3,7 @@ pub mod captions;
 pub mod config;
 pub mod db;
 pub mod import;
+pub mod loudness;
 pub mod media;
 pub mod routes;
 pub mod scanner;

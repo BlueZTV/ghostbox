@@ -1,3 +1,14 @@
+# GhostBox 0.10.0
+
+- **Accent colour picker** (Tools > Accent Colour): full-spectrum colour input plus RGB sliders and presets; applies live and is remembered per device; Reset returns to the default theme.
+- **Replay heatmap on the waveform**: the 10-second listen buckets from playback telemetry are fetched per track (`GET /api/heatmap?id=`) and drawn as a soft pink glow behind the bars where you tend to re-listen. Cached per session.
+- **Triage inbox**: new Inbox chip lists unplayed tracks not yet handled, with Keep (dismiss from inbox) and Hide (excluded from lists, shuffle and DJ until Tools > Show Hidden is on). Server-side marks `GET /api/mark?kind=kept|hidden&id=&on=`.
+- **Loudness scan** (Tools > Loudness Scan — click again to stop): background worker measures integrated loudness with ffmpeg `ebur128` for files without a stored gain and writes `rg_gain` (new `rg_scanned` column), so the ReplayGain toggle evens out the whole library. Opt-in, low-priority, resumable; status at `GET /api/rgscan`.
+- **Smarter smart playlists**: new rules for tag, thumbs up/down, min plays, added-within days, and a **DJ Mix** rule that ranks candidates by the live DJ model; one-click `+ DJ Mix` button creates a dynamic 25-track mix.
+- **Library cleanup (Tools > Library Cleanup)**: buried dialog with optional creator and title-contains scope; finds duplicate clusters by normalised title + duration within ~1 s, and lists files missing art; duplicates can be moved to `<data_dir>/trash/` (POST `/api/deletefile`), the DB row is dropped and the index reloaded.
+- **Captions export**: ↓ SRT and ↓ VTT buttons in the Now Playing Captions pane for the current track's segments.
+- Service worker v62.
+
 # GhostBox 0.9.0
 
 - **DJ model v2 — smarter suggestions, still off by default**:

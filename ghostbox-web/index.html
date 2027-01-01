@@ -11,7 +11,21 @@
 <link rel="icon" href="/icon-192.png?v=2">
 <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=2">
 <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png?v=2">
-<link rel="stylesheet" href="/app.css?v=61">
+<link rel="stylesheet" href="/app.css?v=64">
+<script>
+/* accent colour before first paint (set from Tools > Accent Colour) */
+try {
+  var _a = localStorage.getItem("gbaccent");
+  if (_a && /^#[0-9a-f]{6}$/i.test(_a)) {
+    var _n = parseInt(_a.slice(1), 16), _r = _n >> 16, _g = (_n >> 8) & 255, _b = _n & 255, _s = document.documentElement.style;
+    _s.setProperty("--acc", _a);
+    _s.setProperty("--acc-rgb", _r + "," + _g + "," + _b);
+    _s.setProperty("--acc-hi", "rgb(" + Math.min(255, _r + 52) + "," + Math.min(255, _g + 52) + "," + Math.min(255, _b + 52) + ")");
+    _s.setProperty("--acc-dim", "rgba(" + _r + "," + _g + "," + _b + ",0.14)");
+    _s.setProperty("--acc-ring", "rgba(" + _r + "," + _g + "," + _b + ",0.42)");
+  }
+} catch (e) {}
+</script>
 </head>
 <body>
 <header>
@@ -71,6 +85,7 @@
     <div class="seg-strip">
       <button id="favchip" class="toolbtn" type="button">Favourites</button>
       <button id="unplayedChip" class="toolbtn" type="button">Unplayed</button>
+      <button id="inboxChip" class="toolbtn" type="button">Inbox</button>
       <button id="offlineChip" class="toolbtn" type="button">Offline (0)</button>
     </div>
   </div>
@@ -167,6 +182,10 @@
   <button id="dlmgrBtn" type="button" role="menuitem">Offline Downloads</button>
   <button id="nerdBtn" type="button" role="menuitem" aria-pressed="false">Nerd EQ: Off</button>
   <button id="smartBtn" type="button" role="menuitem" aria-pressed="true">Smart Shuffle: On</button>
+  <button id="accentBtn" type="button" role="menuitem">Accent Colour</button>
+  <button id="loudBtn" type="button" role="menuitem">Loudness Scan</button>
+  <button id="hiddenBtn" type="button" role="menuitem" aria-pressed="false">Show Hidden: Off</button>
+  <button id="cleanupBtn" type="button" role="menuitem">Library Cleanup</button>
   <button id="titleBtn" type="button" role="menuitem" aria-pressed="true">Title Shows Track: On</button>
   <button id="tagsBtn" type="button" role="menuitem">Tag Manager</button>
   <button id="syncbtn" type="button" role="menuitem">Sync Devices</button>
@@ -182,6 +201,7 @@
   <span id="plchips"></span>
   <button id="newpl" class="pl-act" type="button">+ New</button>
   <button id="newsmart" class="pl-act" type="button">+ Smart</button>
+  <button id="newdjmix" class="pl-act" type="button">+ DJ Mix</button>
   <span id="plviewinfo"></span>
 </div>
 
@@ -427,6 +447,7 @@
           <div class="mk-sec">
             <span class="mk-title">Captions</span>
             <div class="capwrap">
+              <div class="cap-act"><button id="capSrt" class="mini" type="button">↓ SRT</button><button id="capVtt" class="mini" type="button">↓ VTT</button></div>
               <div id="capBox" class="cap-box">
                 <div id="capPrev" class="cap-prev"></div>
                 <div id="capCur" class="cap-cur"></div>
@@ -540,9 +561,16 @@
       <input id="smmax" type="number" min="0" placeholder="Max min" inputmode="decimal">
       <input id="smlimit" type="number" min="0" placeholder="Limit" inputmode="numeric">
     </div>
+    <input id="smtag" placeholder="Tag (e.g. hypno)" autocomplete="off">
+    <select id="smthumb" class="fsel"><option value="">Any Thumbs</option><option value="1">Thumbs Up</option><option value="-1">Thumbs Down</option></select>
+    <div class="sgrid-nums">
+      <input id="smplays" type="number" min="0" placeholder="Min plays" inputmode="numeric">
+      <input id="smadded" type="number" min="0" placeholder="Added days ago" inputmode="numeric">
+    </div>
     <div class="sgrid-switches">
       <label class="chk switch-row"><input type="checkbox" id="smnever" class="gb-switch"><span>Never Played Only</span></label>
       <label class="chk switch-row"><input type="checkbox" id="smfav" class="gb-switch"><span>Favourites Only</span></label>
+      <label class="chk switch-row"><input type="checkbox" id="smdj" class="gb-switch"><span>DJ Mix (weighted by listening)</span></label>
     </div>
   </div>
   <div class="dlgbtns">
@@ -610,6 +638,37 @@
   </div>
 </dialog>
 
-<script src="/app.js?v=61"></script>
+<dialog id="accentdlg" class="blood-dlg">
+  <div class="dlg-kicker">01 / Accent</div>
+  <h3>Accent Colour</h3>
+  <div class="acc-grid">
+    <input id="accColor" type="color" value="#a86bff" aria-label="Accent colour picker">
+    <div class="acc-sliders">
+      <label>R <input id="accR" type="range" min="0" max="255" step="1"></label>
+      <label>G <input id="accG" type="range" min="0" max="255" step="1"></label>
+      <label>B <input id="accB" type="range" min="0" max="255" step="1"></label>
+    </div>
+  </div>
+  <div id="accPresets" class="acc-presets"></div>
+  <div class="dlgbtns">
+    <button id="accReset" class="ghost" type="button">Reset to Default</button>
+    <button id="accOk" class="primary" type="button">Done</button>
+  </div>
+</dialog>
+
+<dialog id="cleanupdlg" class="blood-dlg">
+  <div class="dlg-kicker">09 / Cleanup</div>
+  <h3>Library Cleanup</h3>
+  <select id="clCreator" class="fsel"><option value="">All Creators</option></select>
+  <input id="clTitle" placeholder="Title contains (optional)" autocomplete="off">
+  <div class="dlgbtns">
+    <button id="clDupes" class="mini" type="button">Find Duplicates</button>
+    <button id="clNoart" class="mini" type="button">Missing Art</button>
+  </div>
+  <div id="clResults" class="cl-results"></div>
+  <div class="dlgbtns"><button id="clClose" class="primary" type="button">Close</button></div>
+</dialog>
+
+<script src="/app.js?v=64"></script>
 </body>
 </html>
