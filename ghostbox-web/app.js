@@ -91,6 +91,12 @@ function monogram(creator) {
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
   return String(creator || "GB").slice(0, 2).toUpperCase();
 }
+function monoSvgUri(creator) {
+  const t = monogram(creator);
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><radialGradient id="g" cx="30%" cy="25%" r="90%"><stop offset="0" stop-color="#1f1730"/><stop offset="1" stop-color="#0d0b14"/></radialGradient></defs><rect width="96" height="96" fill="url(#g)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-weight="700" font-size="34" letter-spacing="1" fill="#a875ff">' + t + '</text></svg>';
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg).replace(/'/g, "%27");
+}
+
 
 let clientId = (() => {
   let c = localStorage.getItem("gbclient");
@@ -945,7 +951,12 @@ function play(x, pos) {
 
   audio.src = `/audio?id=${x.id}`;
   audio.playbackRate = rate;
-  setArtImmediate($("#art"), x.id, false, () => { const a = $("#art"); if (a) a.src = "/placeholder.svg"; });
+  if (noArtFor(x)) {
+    const ma = $("#art");
+    if (ma) { ma.dataset.artId = x.id; ma.style.opacity = ""; ma.src = monoSvgUri(x.creator); }
+  } else {
+    setArtImmediate($("#art"), x.id, false, () => { const a = $("#art"); if (a) a.src = monoSvgUri(x.creator); });
+  }
 
   updateMediaSession(x);
   telStart(x);
@@ -1342,7 +1353,7 @@ function renderQueue() {
     const x = byId.get(id); if (!x) return "";
     return `<div class="qitem" draggable="true" data-i="${i}">
       <span class="qgrip">⋮⋮</span>
-      <img loading="lazy" decoding="async" width="28" height="28" src="${artUrl(x.id, true)}" onerror="this.onerror=null;this.src='/placeholder.svg'" alt="">
+      <img loading="lazy" decoding="async" width="28" height="28" src="${noArtFor(x) ? monoSvgUri(x.creator) : artUrl(x.id, true)}" onerror="this.onerror=null;this.src='${monoSvgUri(x.creator)}'" alt="">
       <span class="qtitle">${esc(x.title)}</span>
       <span class="qmeta">${esc(x.creator)}</span>
       <button class="mini qplay" type="button" data-i="${i}">▶</button>
@@ -3123,7 +3134,7 @@ if ($("#pfpBtn")) $("#pfpBtn").onclick = () => {
   syncPfpBtn();
   render(true);
   if (typeof renderContinueRail === "function") renderContinueRail();
-  if (cur) { const a = $("#art"); if (a) a.src = artUrl(cur.id); if (typeof syncNowPlayingMeta === "function") syncNowPlayingMeta(); }
+  if (cur) { const a = $("#art"); if (a) { a.dataset.artId = cur.id; a.src = noArtFor(cur) ? monoSvgUri(cur.creator) : artUrl(cur.id); } if (typeof syncNowPlayingMeta === "function") syncNowPlayingMeta(); }
   showToast(coverFallback === "creator" ? "Missing covers: creator icons (this device)" : "Missing covers: GB placeholder (this device)");
 };
 syncPfpBtn();
@@ -4034,9 +4045,9 @@ function renderHistoryPanel() {
     const x = byId.get(e.id);
     const title = x ? x.title : "Unavailable track";
     const creator = x ? x.creator : "";
-    const mono = (creator || "GB").slice(0, 2).toUpperCase();
+    const mono = monogram(creator);
     html += '<article class="hist-row" data-hid="' + esc(e.hid || "") + '" data-hid-track="' + esc(e.id) + '">'
-      + '<span class="hist-art"><img loading="lazy" src="' + artUrl(e.id, true) + '" alt="" onerror="this.remove()"><span>' + esc(mono) + '</span></span>'
+      + '<span class="hist-art">' + (x && !noArtFor(x) ? '<img loading="lazy" src="' + artUrl(e.id, true) + '" alt="" onerror="this.remove()">' : '') + '<span>' + esc(mono) + '</span></span>'
       + '<span class="hist-meta"><b>' + esc(title) + '</b><small>' + esc(creator) + '</small></span>'
       + '<span class="hist-time">' + esc(historyAgo(e.ts || 0)) + '</span>'
       + '<button type="button" class="mini hist-play" data-hist-play="' + esc(e.id) + '">Play</button>'
@@ -4629,7 +4640,7 @@ function setArtImmediate(imgEl, id, small, onFail) {
   const pre = new Image();
   const done = ok => {
     if (!cur || cur.id !== id) return;
-    imgEl.src = ok ? url : "/placeholder.svg";
+    imgEl.src = ok ? url : monoSvgUri((byId.get(id) || {}).creator);
     imgEl.style.opacity = "";
     if (!ok && onFail) onFail();
   };

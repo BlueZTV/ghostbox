@@ -1,3 +1,9 @@
+# GhostBox 0.8.1
+
+- **Loop GIF now shows over the monogram placeholder artwork**: tracks without cover art were hiding the GIF because the no-art CSS rule hid every image in the art box. The GIF renders above the initials placeholder (and the spectrum still renders above the GIF).
+- **Consistent creator monogram placeholders**: every no-art slot (cards, Now Playing, mini-player, queue rows, history) now uses the same initials rule (Jean Blue → JB, blank creator → GB). The mini-player, queue and history used to show the generic server placeholder or the first two letters instead.
+- Service worker v58.
+
 # GhostBox 0.8.0
 
 - **Loop GIF is now a generic, optional feature**: place a GIF named `loop.gif` in the data directory (or the web directory) and a "Loop GIF" switch appears in Audio FX; GET /loop.gif serves it (404 when absent, and the switch stays hidden). No GIF is bundled.
