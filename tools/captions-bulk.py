@@ -4,7 +4,7 @@
 Pulls files that still need captions from the server, downloads each one, runs
 tinyasr-helper on it locally and posts the segments back.
 
-    python3 tools/captions-bulk.py --server http://192.168.1.140:10112 \
+    python3 tools/captions-bulk.py --server http://YOUR-SERVER:10112 \
         --helper ./tools/tinyasr-helper/target/release/tinyasr-helper \
         --models ~/.config/ghostbox/models
 """
@@ -23,7 +23,7 @@ def get_json(url):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--server", default="http://192.168.1.140:10112")
+    ap.add_argument("--server", default="http://YOUR-SERVER:10112")
     ap.add_argument("--helper", required=True)
     ap.add_argument("--models", required=True)
     ap.add_argument("--threads", type=int, default=4)

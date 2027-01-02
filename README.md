@@ -216,7 +216,7 @@ The server queues the backlog and accepts captions produced elsewhere, so a lapt
 Two ready-made runners are in `tools/`: `captions-bulk.ps1` for Windows 11 PowerShell and `captions-bulk.py` for macOS/Linux. On Windows, grab `tinyasr-helper.exe` from the GitHub release (or build `tools/tinyasr-helper`), put the gunzipped models in a `models` folder next to it, then:
 
 ```powershell
-.\tools\captions-bulk.ps1 -Server http://192.168.1.140:10112 -Helper .\tinyasr-helper.exe -Models .\models
+.\tools\captions-bulk.ps1 -Server http://YOUR-SERVER:10112 -Helper .\tinyasr-helper.exe -Models .\models
 ```
 
 It pulls a batch, downloads each file over LAN, transcribes locally and posts the segments back; run it from anywhere that can reach the server (LAN works without a browser login; remote access through Cloudflare Access would need a browser session). The Pi's own worker can stay on or off: set `GHOSTBOX_CAPTIONS_CMD` only when you want the Pi to keep going overnight. On a modern laptop expect 30-150x realtime, so the whole 1,600-hour library is an evening's job.

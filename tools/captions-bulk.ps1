@@ -9,11 +9,11 @@
 #   2. Loudness cleanup pass: after the captions queue is empty, measures any
 #      remaining tracks whose gain is still unknown.
 #
-#   .\captions-bulk.ps1 -Server http://192.168.1.140:10112 -Helper .\tinyasr-helper.exe -Models .\models
+#   .\captions-bulk.ps1 -Server http://YOUR-SERVER:10112 -Helper .\tinyasr-helper.exe -Models .\models
 #   .\captions-bulk.ps1 -LoudnessOnly      (loudness pass only, e.g. run-loudness.cmd)
 #   .\captions-bulk.ps1 -CaptionsOnly      (skip the trailing loudness cleanup)
 param(
-  [string]$Server = "http://192.168.1.140:10112",
+  [string]$Server = "http://YOUR-SERVER:10112",
   [string]$Helper = ".\tinyasr-helper.exe",
   [string]$Models = ".\models",
   [string]$Ffmpeg = ".\ffmpeg.exe",
