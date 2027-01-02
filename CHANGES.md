@@ -1,3 +1,10 @@
+# GhostBox 0.13.2
+
+- **Fullscreen mode polish**: artwork (or monogram placeholder / creator icon) now fills the whole screen (`object-fit: cover`); the GIF visual fills too. The Artwork/Spirals/GIF/settings tabs fade out and in together with the bottom transport bar.
+- **Words detached from spirals**: centre-word overlay now works over Artwork, Spirals and GIF alike (with a Show centre words toggle), and fades in and out smoothly (0.45 s opacity + scale transition) instead of snapping.
+- **Scatter words**: new optional layer of small one-word phrases popping up at random screen positions and drifting/fading — separate list, every (s), shows (s), transparency, size and colour, toggle on/off.
+- Service worker v81.
+
 # GhostBox 0.13.1
 
 - **Spiral renderer rewritten**: single prerendered offscreen bitmap (supersampled to device pixel ratio, capped 2600 px) spun inside one canvas loop with delta-time angle accumulation — no CSS keyframe restart, no seam/jump, no huge-layer jitter; audio pulse folded into the same transform. Vignette added for depth.

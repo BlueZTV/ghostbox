@@ -11,7 +11,7 @@
 <link rel="icon" href="/icon-192.png?v=2">
 <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=2">
 <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png?v=2">
-<link rel="stylesheet" href="/app.css?v=80">
+<link rel="stylesheet" href="/app.css?v=81">
 <script>
 /* accent colour before first paint (set from Tools > Accent Colour) */
 try {
@@ -705,9 +705,10 @@ try {
     <img id="fsArt" class="fs-art" alt="" hidden>
     <div id="fsSpiralWrap" class="fs-spiral-wrap" hidden>
       <canvas id="fsSpiralCv"></canvas>
-      <div id="fsWords" class="fs-words" aria-hidden="true"></div>
     </div>
     <img id="fsGif" class="fs-gif" alt="" hidden>
+    <div id="fsWords" class="fs-words" aria-hidden="true"></div>
+    <div id="fsFloaters" class="fs-floaters" aria-hidden="true"></div>
   </div>
   <div class="fs-tabs">
     <button id="fsTabArt" class="fs-tab on" type="button">Artwork</button>
@@ -725,13 +726,21 @@ try {
       <label>Opacity <input id="fsOpacity" type="number" min="0.1" max="1" step="0.05"></label>
       <label>Inner colour <input id="fsColA" type="color"></label>
       <label>Outer colour <input id="fsColB" type="color"></label>
-      <label class="fs-set-wide"><span>Overlay words (one per line)</span><textarea id="fsWordsText" rows="4"></textarea></label>
+      <label class="chk switch-row fs-set-wide"><input type="checkbox" id="fsWordsOn" class="gb-switch"><span>Show centre words</span></label>
+      <label class="fs-set-wide"><span>Centre words (one per line)</span><textarea id="fsWordsText" rows="4"></textarea></label>
       <label>Word every (s) <input id="fsWInt" type="number" min="0.2" max="10" step="0.1"></label>
       <label>Word shows (s) <input id="fsWDur" type="number" min="0.1" max="5" step="0.1"></label>
       <label>Word size <input id="fsWSize" type="number" min="0.5" max="3" step="0.1"></label>
       <label>Word opacity <input id="fsWOp" type="number" min="0.1" max="1" step="0.05"></label>
       <label>Word colour <input id="fsWCol" type="color"></label>
       <label>Word order <select id="fsWOrder"><option value="random">Random</option><option value="ordered">In order</option></select></label>
+      <label class="chk switch-row fs-set-wide"><input type="checkbox" id="fsFloatOn" class="gb-switch"><span>Scatter small words around the screen</span></label>
+      <label class="fs-set-wide"><span>Scatter words (one per line)</span><textarea id="fsFloatText" rows="3"></textarea></label>
+      <label>Scatter every (s) <input id="fsFInt" type="number" min="0.2" max="15" step="0.1"></label>
+      <label>Scatter shows (s) <input id="fsFDur" type="number" min="0.2" max="8" step="0.1"></label>
+      <label>Scatter transparency <input id="fsFOp" type="number" min="0.05" max="1" step="0.05"></label>
+      <label>Scatter size <input id="fsFSize" type="number" min="0.5" max="3" step="0.1"></label>
+      <label>Scatter colour <input id="fsFCol" type="color"></label>
       <label class="chk switch-row fs-set-wide"><input type="checkbox" id="fsPulse" class="gb-switch"><span>Pulse with the audio</span></label>
     </div>
     <div class="fs-set-btns">
@@ -756,6 +765,6 @@ try {
   </div>
   <button id="fsClose" class="fs-close" type="button" aria-label="Exit visuals">✕</button>
 </div>
-<script src="/app.js?v=80"></script>
+<script src="/app.js?v=81"></script>
 </body>
 </html>

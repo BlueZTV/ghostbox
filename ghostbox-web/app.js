@@ -5601,7 +5601,9 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
   const DEF = {
     twists: 12, curve: 2.8, width: 0.5, speed: 1.5, direction: "ccw", opacity: 1,
     start: "#a875ff", end: "#a875ff", pulse: true,
-    words: "", wInt: 2.5, wDur: 1.2, wSize: 1, wOp: 0.75, wCol: "#ffffff", wOrder: "random"
+    words: "", wInt: 2.5, wDur: 1.2, wSize: 1, wOp: 0.75, wCol: "#ffffff", wOrder: "random",
+    wordsOn: true,
+    floatWords: "", floatOn: false, fInt: 3, fDur: 1.4, fOp: 0.55, fSize: 1, fCol: "#ffffff"
   };
   let fs = (() => {
     try { const v = JSON.parse(localStorage.getItem("gbfsset") || "null"); if (v && typeof v === "object") return Object.assign({}, DEF, v); } catch (e) {}
@@ -5636,7 +5638,7 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
   function wordsStop() { if (wordTimer) { clearTimeout(wordTimer); wordTimer = null; } if (wordHide) { clearTimeout(wordHide); wordHide = null; } wordsEl.classList.remove("show"); }
   function wordsStart() {
     wordsStop();
-    if (!wordPool().length) return;
+    if (fs.wordsOn === false || !wordPool().length) return;
     const show = () => {
       const list = wordPool();
       if (!list.length) return;
@@ -5650,6 +5652,47 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
       wordTimer = setTimeout(show, gap + Math.max(100, fs.wDur * 1000));
     };
     wordTimer = setTimeout(show, 400);
+  }
+
+  let floatTimer = null;
+  function floatPool() {
+    return String(fs.floatWords || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 60);
+  }
+  function floatStop() {
+    if (floatTimer) { clearTimeout(floatTimer); floatTimer = null; }
+    const box = $id("fsFloaters");
+    if (box) box.innerHTML = "";
+  }
+  function floatStart() {
+    floatStop();
+    const box = $id("fsFloaters");
+    if (!box || fs.floatOn === false || !floatPool().length) return;
+    let lastF = -1;
+    const spawn = () => {
+      floatTimer = null;
+      if (!open || fs.floatOn === false) return;
+      const list = floatPool();
+      if (!list.length) return;
+      let i = Math.floor(Math.random() * list.length);
+      if (i === lastF && list.length > 1) i = (i + 1) % list.length;
+      lastF = i;
+      const el = document.createElement("span");
+      el.className = "fs-floater";
+      el.textContent = list[i];
+      el.style.left = (8 + Math.random() * 84).toFixed(1) + "%";
+      el.style.top = (10 + Math.random() * 80).toFixed(1) + "%";
+      el.style.setProperty("--frot", (Math.random() * 24 - 12).toFixed(1) + "deg");
+      el.style.setProperty("--fop", String(fs.fOp));
+      el.style.setProperty("--fcol", fs.fCol);
+      el.style.fontSize = "calc(clamp(0.95rem, 2.6vmin, 1.7rem) * " + fs.fSize + ")";
+      box.appendChild(el);
+      requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("show")));
+      const dur = Math.max(200, fs.fDur * 1000);
+      setTimeout(() => { el.classList.remove("show"); setTimeout(() => el.remove(), 600); }, dur);
+      const gap = Math.max(80, fs.fInt * 1000 * (0.7 + Math.random() * 0.6));
+      floatTimer = setTimeout(spawn, gap);
+    };
+    floatTimer = setTimeout(spawn, 500);
   }
   // ---- spiral: our own renderer. A gradient band wound between a curve and a copy of
   // itself turned back by `width` of a revolution, prerendered once to an offscreen
@@ -5789,8 +5832,7 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
     artEl.hidden = m !== "art";
     wrap.hidden = m !== "spiral";
     gifEl.hidden = m !== "gif";
-    if (m === "spiral") { applyWordsStyle(); buildSpiralBitmap(); spinStart(); wordsStart(); }
-    else wordsStop();
+    if (m === "spiral") { applyWordsStyle(); buildSpiralBitmap(); spinStart(); }
     if (m === "art") { syncArtSrc(); artPulseStart(); }
     if (m === "gif") { gifEl.src = "/loop.gif?t=" + Date.now(); artPulseStart(); }
   }
@@ -5815,6 +5857,7 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
     V.hidden = false;
     document.body.classList.add("fs-viz-open");
     setMode(m || "art");
+    applyWordsStyle(); wordsStart(); floatStart();
     syncUi();
     if (progTimer) clearInterval(progTimer);
     progTimer = setInterval(syncUi, 300);
@@ -5824,7 +5867,7 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
     open = false;
     V.hidden = true;
     document.body.classList.remove("fs-viz-open", "ui");
-    wordsStop(); spinStop(); artPulseStop();
+    wordsStop(); floatStop(); spinStop(); artPulseStop();
     if (progTimer) { clearInterval(progTimer); progTimer = null; }
     if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
     try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
@@ -5848,12 +5891,20 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
     fs.wOp = Math.min(1, Math.max(0.1, parseFloat(fld("fsWOp").value) || 0.75));
     fs.wCol = fld("fsWCol").value || fs.wCol;
     fs.wOrder = fld("fsWOrder").value === "ordered" ? "ordered" : "random";
+    fs.wordsOn = fld("fsWordsOn").checked;
+    fs.floatWords = String(fld("fsFloatText").value || "").slice(0, 2000);
+    fs.floatOn = fld("fsFloatOn").checked;
+    fs.fInt = Math.min(15, Math.max(0.2, parseFloat(fld("fsFInt").value) || 3));
+    fs.fDur = Math.min(8, Math.max(0.2, parseFloat(fld("fsFDur").value) || 1.4));
+    fs.fOp = Math.min(1, Math.max(0.05, parseFloat(fld("fsFOp").value) || 0.55));
+    fs.fSize = Math.min(3, Math.max(0.5, parseFloat(fld("fsFSize").value) || 1));
+    fs.fCol = fld("fsFCol").value || fs.fCol;
   }
   let wordsChangedT = null;
   function applyLive(kind) {
     readFields(); saveSet();
     if (mode === "spiral") {
-      if (kind === "words") { applyWordsStyle(); if (wordsChangedT) clearTimeout(wordsChangedT); wordsChangedT = setTimeout(() => wordsStart(), 300); }
+      if (kind === "words") { applyWordsStyle(); if (wordsChangedT) clearTimeout(wordsChangedT); wordsChangedT = setTimeout(() => { wordsStart(); floatStart(); }, 300); }
       else if (kind === "style") { drawSpin(performance.now()); }
       else scheduleBitmap();
     }
@@ -5864,6 +5915,9 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
     fld("fsColA").value = fs.start; fld("fsColB").value = fs.end; fld("fsPulse").checked = !!fs.pulse;
     fld("fsWordsText").value = fs.words; fld("fsWInt").value = fs.wInt; fld("fsWDur").value = fs.wDur;
     fld("fsWSize").value = fs.wSize; fld("fsWOp").value = fs.wOp; fld("fsWCol").value = fs.wCol; fld("fsWOrder").value = fs.wOrder;
+    fld("fsWordsOn").checked = fs.wordsOn !== false;
+    fld("fsFloatText").value = fs.floatWords || ""; fld("fsFloatOn").checked = fs.floatOn !== false && !!String(fs.floatWords || "").trim();
+    fld("fsFInt").value = fs.fInt; fld("fsFDur").value = fs.fDur; fld("fsFOp").value = fs.fOp; fld("fsFSize").value = fs.fSize; fld("fsFCol").value = fs.fCol;
   }
   // wire
   $id("npFsBtn").onclick = () => openFs("art");
@@ -5906,12 +5960,14 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
   $id("fsSetReset").onclick = () => {
     fs = Object.assign({}, DEF, { start: accHex(), end: accHiHex() });
     saveSet(); fillFields();
-    if (mode === "spiral") { applyWordsStyle(); buildSpiralBitmap(); wordsStart(); }
+    applyWordsStyle();
+    if (mode === "spiral") buildSpiralBitmap();
+    wordsStart(); floatStart();
   };
   // live input listeners
   ["fsTwists", "fsCurve", "fsWidth", "fsColA", "fsColB"].forEach(id => fld(id).addEventListener("input", () => applyLive("geom")));
   ["fsSpeed", "fsDir", "fsOpacity", "fsPulse"].forEach(id => fld(id).addEventListener("input", () => applyLive("style")));
-  ["fsWordsText", "fsWInt", "fsWDur", "fsWSize", "fsWOp", "fsWCol", "fsWOrder"].forEach(id => fld(id).addEventListener("input", () => applyLive("words")));
+  ["fsWordsOn", "fsWordsText", "fsWInt", "fsWDur", "fsWSize", "fsWOp", "fsWCol", "fsWOrder", "fsFloatOn", "fsFloatText", "fsFInt", "fsFDur", "fsFOp", "fsFSize", "fsFCol"].forEach(id => fld(id).addEventListener("input", () => applyLive("words")));
   fld("fsDir").addEventListener("change", () => applyLive("style"));
   fld("fsWOrder").addEventListener("change", () => applyLive("words"));
   fetch("/loop.gif", { method: "HEAD" }).then(r => { $id("fsTabGif").hidden = !r.ok; }).catch(() => {});
