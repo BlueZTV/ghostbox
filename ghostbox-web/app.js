@@ -118,6 +118,30 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ESC_MAP[c]);
 }
 
+
+// ---- Accent-aware canvas colours (read from the CSS tokens so custom accents apply) ----
+function accRgb() {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue("--acc-rgb").trim();
+    if (/^\d+,\s*\d+,\s*\d+$/.test(v)) return v;
+  } catch (e) {}
+  return "168, 117, 255";
+}
+function accHex() {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue("--acc").trim();
+    if (/^#[0-9a-f]{6}$/i.test(v)) return v;
+  } catch (e) {}
+  return "#a875ff";
+}
+function accHiHex() {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue("--acc-hi").trim();
+    if (/^#[0-9a-f]{6}$/i.test(v) || /^rgb\(/i.test(v)) return v;
+  } catch (e) {}
+  return "#c49dff";
+}
+
 function monogram(creator) {
   const parts = String(creator || "GB").trim().split(/[\s_-]+/).filter(Boolean);
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
@@ -125,7 +149,7 @@ function monogram(creator) {
 }
 function monoSvgUri(creator) {
   const t = monogram(creator);
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><radialGradient id="g" cx="30%" cy="25%" r="90%"><stop offset="0" stop-color="#1f1730"/><stop offset="1" stop-color="#0d0b14"/></radialGradient></defs><rect width="96" height="96" fill="url(#g)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-weight="700" font-size="34" letter-spacing="1" fill="#a875ff">' + t + '</text></svg>';
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><radialGradient id="g" cx="30%" cy="25%" r="90%"><stop offset="0" stop-color="#1f1730"/><stop offset="1" stop-color="#0d0b14"/></radialGradient></defs><rect width="96" height="96" fill="url(#g)"/><text x="48" y="50" text-anchor="middle" dominant-baseline="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-weight="700" font-size="34" letter-spacing="1" fill="' + accHex() + '">' + t + '</text></svg>';
   return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg).replace(/'/g, "%27");
 }
 
@@ -1646,17 +1670,32 @@ async function smartAction(body) {
 function renderPlaylists() {
   const el = $("#plchips");
   const names = Object.keys(pls);
+  const offIcon = ids => (ids.length && ids.every(i => offlineIds.has(i)))
+    ? '<span class="pl-off offok" title="All saved offline">✓</span>'
+    : '<span class="pl-off" title="Save playlist offline">↓</span>';
   let html = names.map(n =>
-    `<button type="button" class="chip plchip ${plView === n ? "on" : ""}" data-pl="${esc(n)}">${esc(n)} (${(pls[n] || []).length})</button><button type="button" class="chip pldl" data-pldl="${esc(n)}" title="Save playlist offline" aria-label="Save playlist ${esc(n)} offline">↓</button>`
+    `<button type="button" class="chip plchip ${plView === n ? "on" : ""}" data-pl="${esc(n)}">${esc(n)} (${(pls[n] || []).length})${offIcon(pls[n] || [])}</button>`
   ).join("");
-  html += spls.map(s =>
-    `<button type="button" class="chip plchip spchip${s.rule && s.rule.auto ? " autochip" : ""} ${spView === s.name ? "on" : ""}" data-sp="${esc(s.name)}">${s.rule && s.rule.auto ? '<span class="auto-badge">AUTO</span>' : "Smart: "}${esc(s.name)} (${smartList(s.name).length})</button><button type="button" class="chip pldl" data-spldl="${esc(s.name)}" title="Save smart playlist offline" aria-label="Save smart playlist ${esc(s.name)} offline">↓</button>`
-  ).join("");
+  html += spls.map(s => {
+    const ids = smartList(s.name).map(x => x.id);
+    return `<button type="button" class="chip plchip spchip${s.rule && s.rule.auto ? " autochip" : ""} ${spView === s.name ? "on" : ""}" data-sp="${esc(s.name)}">${s.rule && s.rule.auto ? '<span class="auto-badge">AUTO</span>' : "Smart: "}${esc(s.name)} (${smartList(s.name).length})${offIcon(ids)}</button>`;
+  }).join("");
   el.innerHTML = html || '<span style="color:var(--mut);font-size:12px">None yet</span>';
   { const pc = document.getElementById("plCount"); if (pc) pc.textContent = "(" + (names.length + spls.length) + ")"; }
 }
 
 $("#plchips").addEventListener("click", e => {
+  const offBtn = e.target.closest(".pl-off");
+  if (offBtn) {
+    const chip = offBtn.closest("[data-pl], [data-sp]");
+    if (chip) {
+      const n = chip.dataset.pl || chip.dataset.sp;
+      const ids = chip.dataset.pl !== undefined ? (pls[n] || []).slice() : smartList(n).map(x => x.id);
+      if (!ids.length) { showToast(`"${n}" is empty`); return; }
+      saveTracksOffline(ids);
+    }
+    return;
+  }
   const pdl = e.target.closest("[data-pldl]");
   if (pdl) {
     const n = pdl.dataset.pldl;
@@ -2707,7 +2746,8 @@ function drawSpecBars(cv, bins, count) {
   for (let i = 0; i < count; i++) {
     const v = bins[Math.min(i, bins.length - 1)] / 255;
     const bh = Math.max(2, v * (h - 3));
-    ctx.fillStyle = i % 2 === 0 ? "rgba(168,117,255,0.92)" : "rgba(196,157,255,0.78)";
+    const _rgb = accRgb();
+    ctx.fillStyle = i % 2 === 0 ? "rgba(" + _rgb + ",0.92)" : "rgba(" + _rgb + ",0.60)";
     ctx.fillRect(gap + i * (bw + gap), h - bh - 1, Math.max(1, bw), bh);
   }
 }
@@ -2953,9 +2993,9 @@ function drawEqCurve() {
   const filters = activeEqFilters();
   // Boost is a separate gain stage — NOT part of the EQ curve, so 0 dB stays centred
   // and the flat line sits exactly on the band points.
-  ctx.strokeStyle = "#a875ff";
+  ctx.strokeStyle = accHex();
   ctx.lineWidth = 2;
-  ctx.shadowColor = "rgba(160,107,255,0.5)";
+  ctx.shadowColor = "rgba(" + accRgb() + ",0.5)";
   ctx.shadowBlur = 6;
   ctx.beginPath();
   const steps = 140;
@@ -3466,17 +3506,17 @@ function drawWaveform() {
     }
     const playedFrac = Math.min(Math.max((playFrac - barStart) / (barEnd - barStart), 0), 1);
     if (inLoop) {
-      ctx.fillStyle = "rgba(196, 157, 255, 0.58)";
+      ctx.fillStyle = "rgba(" + accRgb() + ", 0.58)";
       ctx.fillRect(x, y, bw, barH);
       if (playedFrac > 0) {
-        ctx.fillStyle = "#d8b4fe";
+        ctx.fillStyle = accHiHex();
         ctx.fillRect(x, y, bw * playedFrac, barH);
       }
     } else {
       ctx.fillStyle = "#2d2b3c";
       ctx.fillRect(x, y, bw, barH);
       if (playedFrac > 0) {
-        ctx.fillStyle = "#a875ff";
+        ctx.fillStyle = accHex();
         ctx.fillRect(x, y, bw * playedFrac, barH);
       }
     }
@@ -3532,6 +3572,7 @@ async function toggleOfflineTrack(id, btnEl) {
     localStorage.setItem("gboffline", JSON.stringify([...offlineIds]));
     patchCard(id);
     buildFilters();
+    renderPlaylists();
     syncOfflineBtn();
     if (fOffline) { invalidateList(); render(true); }
     showToast("Removed offline copy");
@@ -3637,6 +3678,7 @@ async function saveTracksOffline(ids, quiet) {
   buildFilters();
   render(true);
   syncOfflineBtn();
+  renderPlaylists();
   if (ok || !quiet) showToast(quiet ? `Auto-saved ${ok} favourite(s) offline` : `Saved ${ok} track(s) offline`);
 }
 
@@ -5240,6 +5282,12 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
     const s = document.documentElement.style;
     s.setProperty("--acc", hex.toLowerCase());
     s.setProperty("--acc-rgb", r + "," + g + "," + b);
+    if (cur && noArtFor(cur)) {
+      const ma = $("#art");
+      if (ma && ma.dataset.artId === cur.id) ma.src = monoSvgUri(cur.creator);
+      const na = $("#npArt");
+      if (na) na.src = monoSvgUri(cur.creator);
+    }
     s.setProperty("--acc-hi", "rgb(" + Math.min(255, r + 52) + "," + Math.min(255, g + 52) + "," + Math.min(255, b + 52) + ")");
     s.setProperty("--acc-dim", "rgba(" + r + "," + g + "," + b + ",0.14)");
     s.setProperty("--acc-ring", "rgba(" + r + "," + g + "," + b + ",0.42)");

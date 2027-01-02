@@ -1,3 +1,9 @@
+# GhostBox 0.12.2
+
+- **Playlist offline button moved inside the playlist chip**: the separate ↓ chip is gone; each manual/smart/auto chip shows a small ↓ at the end of its name, which turns into ✓ once every track in that playlist is saved offline. Clicking the icon saves; clicking the name opens the playlist.
+- **Accent colour now applies to every drawn element**: waveform played bars, loop highlight, spectrum bars, spiral, EQ curve and the monogram placeholder art all read the live accent tokens (canvas helpers `accRgb`/`accHex`/`accHiHex`), and the current placeholder art redraws immediately when you pick a new accent.
+- Service worker v74.
+
 # GhostBox 0.12.1
 
 - **Collapsible playlists row**: "Playlists (N) ▾" toggle hides/shows all playlist chips and the + buttons; remembered per device (`gbplcollapse`). The count shows manual + smart/auto playlists.

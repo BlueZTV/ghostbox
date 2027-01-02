@@ -3777,3 +3777,7 @@ body.offline-mode #newbar, body.offline-mode #resumebar { opacity: 0.5; }
 .pl-body { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 #playlists.collapsed .pl-body { display: none; }
 #addallpl { border-color: var(--line-hi); }
+
+/* offline save state inside playlist chips */
+.chip .pl-off { margin-left: 6px; font-size: 11px; color: var(--mut); }
+.chip .pl-off.offok { color: var(--acc-hi); }
