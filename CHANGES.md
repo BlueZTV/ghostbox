@@ -1,3 +1,8 @@
+# GhostBox 0.12.3
+
+- **Data Saver toggle in Offline Downloads**: when on, saving tracks offline (single, playlist/chip, select-batch, auto-favourites, smart downloads) is refused while the browser reports a cellular connection, with a toast; a long batch pauses midway if the connection switches to mobile data. Uses `navigator.connection.type === "cellular"` (Android Chrome; iOS Safari doesn't expose it).
+- Service worker v75.
+
 # GhostBox 0.12.2
 
 - **Playlist offline button moved inside the playlist chip**: the separate ↓ chip is gone; each manual/smart/auto chip shows a small ↓ at the end of its name, which turns into ✓ once every track in that playlist is saved offline. Clicking the icon saves; clicking the name opens the playlist.

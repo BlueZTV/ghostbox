@@ -3524,6 +3524,22 @@ function drawWaveform() {
 }
 
 // ---- 2. Offline PWA Downloads (ghostbox-offline-v1)
+
+// ---- Data Saver: block offline downloads while on mobile data ----
+let dataSaver = (() => { try { return localStorage.getItem("gbdatasaver") === "1"; } catch (e) { return false; } })();
+function onMobileData() {
+  try {
+    const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (c && c.type === "cellular") return true;
+  } catch (e) {}
+  return false;
+}
+function canDownloadNow() {
+  if (!dataSaver) return true;
+  if (onMobileData()) { showToast("Data saver: downloads blocked on mobile data"); return false; }
+  return true;
+}
+
 const OFFLINE_CACHE_NAME = "ghostbox-offline-v1";
 
 async function refreshOfflineSet() {
@@ -3579,6 +3595,7 @@ async function toggleOfflineTrack(id, btnEl) {
     return;
   }
   if (btnEl) btnEl.textContent = "Saving…";
+  if (!canDownloadNow()) { if (btnEl) btnEl.textContent = "↓"; return; }
   try {
     const resp = await fetch(key);
     if (!resp.ok) throw new Error("HTTP " + resp.status);
@@ -3658,9 +3675,11 @@ function closeDlMenu() {
 async function saveTracksOffline(ids, quiet) {
   const todo = ids.filter(id => !offlineIds.has(id));
   if (!todo.length) { if (!quiet) showToast("All tracks already saved offline"); return; }
+  if (!canDownloadNow()) return;
   if (!quiet) showToast(`Saving ${todo.length} track(s) offline…`);
   let ok = 0;
   for (const id of todo) {
+    if (dataSaver && onMobileData()) { showToast(`Data saver: paused after ${ok} track(s)`); break; }
     const key = "/audio?id=" + encodeURIComponent(id);
     try {
       const resp = await fetch(key);
@@ -5003,6 +5022,14 @@ async function removeOfflineTrack(id) {
 if ($("#dlmgrBtn")) $("#dlmgrBtn").onclick = () => openDlMgr();
 if ($("#dlmgrClose")) $("#dlmgrClose").onclick = () => $("#dlmgrDlg").close();
 if ($("#dlmgrClear")) $("#dlmgrClear").onclick = () => { clearAllOffline(); renderDlMgr(); };
+if ($("#dsToggle")) {
+  $("#dsToggle").checked = dataSaver;
+  $("#dsToggle").onchange = () => {
+    dataSaver = $("#dsToggle").checked;
+    try { localStorage.setItem("gbdatasaver", dataSaver ? "1" : "0"); } catch (e) {}
+    showToast(dataSaver ? "Data saver on — downloads blocked on mobile data" : "Data saver off");
+  };
+}
 if ($("#dlmgrList")) $("#dlmgrList").addEventListener("click", e => {
   const rm = e.target.closest("[data-rm]");
   if (!rm) return;
