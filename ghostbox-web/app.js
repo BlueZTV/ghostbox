@@ -2653,11 +2653,36 @@ bandNodes[9].connect(gainNode);
     gainNode.connect(limiterNode);
     limiterNode.connect(analyser);
     analyser.connect(actx.destination);
+    actx.onstatechange = () => {
+      if (actx && actx.state !== "running" && audio && !audio.paused) {
+        try { actx.resume().catch(() => {}); } catch (e) {}
+      }
+    };
     return true;
   } catch (e) {
     return false;
   }
 }
+
+// Mobile browsers suspend/interrupt an AudioContext when the screen locks or the
+// app goes to the background. If the player is routed through the graph (FX /
+// ReplayGain / spectrum on), try to bring it back on every wake opportunity.
+function resumeAudioGraph() {
+  if (actx && audio && !audio.paused && actx.state !== "running") {
+    try { actx.resume().catch(() => {}); } catch (e) {}
+  }
+}
+function resumeAudioGraphSoon() {
+  if (!actx || (audio && audio.paused)) return;
+  [0, 150, 600, 1500].forEach(ms => setTimeout(resumeAudioGraph, ms));
+}
+document.addEventListener("visibilitychange", resumeAudioGraphSoon);
+window.addEventListener("pageshow", resumeAudioGraphSoon);
+window.addEventListener("focus", resumeAudioGraphSoon);
+document.addEventListener("pointerdown", resumeAudioGraph, true);
+document.addEventListener("keydown", resumeAudioGraph, true);
+audio.addEventListener("playing", resumeAudioGraph);
+audio.addEventListener("play", resumeAudioGraphSoon);
 
 function applyAudioFx() {
   const rgInfo = $("#fxRgInfo");
@@ -2666,8 +2691,12 @@ function applyAudioFx() {
       ? `(${cur.rg_gain > 0 ? "+" : ""}${cur.rg_gain.toFixed(1)} dB)`
       : "";
   }
-  const needsGraph = fxState.enabled || fxState.rg || fxState.viz || fxState.spiral;
-  if (!needsGraph && !actx) {
+  // Background-safe: only build the WebAudio graph when audio actually needs it
+  // (EQ/boost, ReplayGain or live spectrum). Spiral/GIF art does not, and routing
+  // plain playback through an AudioContext gets muted when mobile browsers suspend
+  // it on screen lock.
+  const needsGraph = fxState.enabled || fxState.rg || fxState.viz;
+  if (!needsGraph) {
     stopViz();
     return;
   }

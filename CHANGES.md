@@ -1,3 +1,9 @@
+# GhostBox 0.13.3
+
+- **Fixed background/lock-screen playback going silent on mobile**: the spiral FX toggle was forcing the WebAudio graph on every play (`needsGraph` included `fxState.spiral`), routing all audio through an AudioContext; mobile browsers suspend that context when the screen locks or the app backgrounds, so the track kept playing with no sound. Spiral/GIF artwork no longer requires the graph (audio stays on the media element path). Only EQ/boost, ReplayGain or live spectrum use WebAudio now.
+- **Graph auto-resume**: when the graph is in use, the AudioContext is resumed on `statechange`, `visibilitychange`, `pageshow`, `focus`, `playing` and any pointer/key gesture (plus staggered retries), so a suspended context recovers as soon as the browser allows it.
+- Service worker v82.
+
 # GhostBox 0.13.2
 
 - **Fullscreen mode polish**: artwork (or monogram placeholder / creator icon) now fills the whole screen (`object-fit: cover`); the GIF visual fills too. The Artwork/Spirals/GIF/settings tabs fade out and in together with the bottom transport bar.
