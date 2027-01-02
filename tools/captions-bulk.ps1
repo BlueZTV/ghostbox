@@ -85,7 +85,7 @@ if (-not $LoudnessOnly -and -not $SkipCaptions) {
       break
     }
     if ($first) {
-      Write-Host "Captions pending: $($pending.left) — transcribing now (loudness is measured on the same downloads)."
+      Write-Host "Captions pending: $($pending.left) - transcribing now (loudness is measured on the same downloads)."
       $first = $false
     } else {
       Write-Host "Captions pending: $($pending.left)"
@@ -128,7 +128,7 @@ if (-not $LoudnessOnly -and -not $SkipCaptions) {
 
 # ---------- 2. Loudness cleanup pass (tracks still missing a gain) ----------
 if (-not $SkipLoudness -and -not $CaptionsOnly) {
-  Write-Host "Checking for remaining tracks without a loudness gain…"
+  Write-Host "Checking for remaining tracks without a loudness gain..."
   $rgBatch = New-Object System.Collections.ArrayList
   while ($true) {
     $pend = Invoke-RestMethod -Uri "$Server/api/rg/pending?limit=$LoudBatch" -Method Get
