@@ -51,6 +51,7 @@ Running this with an AI agent? [AGENTS.md](AGENTS.md) has a step-by-step install
 - **Sample bank.** Save any clip from Now Playing, play it in one tap, chain or loop samples, export it as MP3 with a stream copy.
 - **Sleep timer** (minutes, end of track, 10 s fade), shuffle, repeat (none, all, one) and playback speed from 0.75x to 2x.
 - **Sound shaping.** Volume boost from 0 to +18 dB with a soft limiter, 3-band EQ with presets, ReplayGain 2.0 auto-levelling, live spectrum bars and optional crossfade (off, 2, 4 or 6 s).
+- **Fullscreen visual mode**: Artwork / Spirals / GIF tabs with configurable gradient spiral, spinning speed, editable overlay words and audio-reactive pulse, plus in-overlay transport controls.
 - **Auto playlists**: live mixes from your own telemetry (Replay, On Repeat (7 d), Discover, Favourites, Fresh) with an AUTO badge and 25/50/75/100 sizing.
 - **Accent colour** picker (full-spectrum input, RGB sliders, presets) and a **replay heatmap** drawn on the waveform from local listen telemetry.
 - **Loop GIF (optional, bring your own).** Drop a GIF named `loop.gif` in the data directory (or the web directory) and a **Loop GIF** switch appears in Audio FX: it plays over the album art in Now Playing, with the spectrum overlay drawn above it. Nothing is bundled; without the file the switch stays hidden.

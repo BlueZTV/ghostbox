@@ -11,7 +11,7 @@
 <link rel="icon" href="/icon-192.png?v=2">
 <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=2">
 <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png?v=2">
-<link rel="stylesheet" href="/app.css?v=75">
+<link rel="stylesheet" href="/app.css?v=76">
 <script>
 /* accent colour before first paint (set from Tools > Accent Colour) */
 try {
@@ -276,6 +276,7 @@ try {
   <div class="np-grab" aria-hidden="true"></div>
   <div class="np-head">
     <span class="np-label">Now Playing</span>
+    <button id="npFsBtn" class="mini" type="button" title="Fullscreen visuals">⛶</button>
     <button id="npClose" class="mini" type="button" aria-label="Collapse Now Playing">Close</button>
   </div>
   <div class="np-body">
@@ -568,7 +569,7 @@ try {
       <input id="smmax" type="number" min="0" placeholder="Max min" inputmode="decimal">
       <input id="smlimit" type="number" min="0" placeholder="Limit" inputmode="numeric">
     </div>
-    <input id="smtag" placeholder="Tag (e.g. hypno)" autocomplete="off">
+    <input id="smtag" placeholder="Tag" autocomplete="off">
     <select id="smthumb" class="fsel"><option value="">Any Thumbs</option><option value="1">Thumbs Up</option><option value="-1">Thumbs Down</option></select>
     <div class="sgrid-nums">
       <input id="smplays" type="number" min="0" placeholder="Min plays" inputmode="numeric">
@@ -698,6 +699,63 @@ try {
     <button id="autoOk" class="primary" type="button">Save</button>
   </div>
 </dialog>
-<script src="/app.js?v=75"></script>
+
+<div id="fsViz" class="fs-viz" hidden>
+  <div id="fsStage" class="fs-stage">
+    <img id="fsArt" class="fs-art" alt="" hidden>
+    <div id="fsSpiralWrap" class="fs-spiral-wrap" hidden>
+      <canvas id="fsSpiralCv"></canvas>
+      <div id="fsWords" class="fs-words" aria-hidden="true"></div>
+    </div>
+    <img id="fsGif" class="fs-gif" alt="" hidden>
+  </div>
+  <div class="fs-tabs">
+    <button id="fsTabArt" class="fs-tab on" type="button">Artwork</button>
+    <button id="fsTabSpiral" class="fs-tab" type="button">Spirals</button>
+    <button id="fsTabGif" class="fs-tab" type="button" hidden>GIF</button>
+    <button id="fsSetBtn" class="fs-tab fs-gear" type="button" title="Visual settings">⚙</button>
+  </div>
+  <div id="fsSet" class="fs-set" hidden>
+    <div class="fs-set-grid">
+      <label>Twists <input id="fsTwists" type="number" min="1" max="40" step="1"></label>
+      <label>Curve <input id="fsCurve" type="number" min="0.5" max="6" step="0.1"></label>
+      <label>Arm width <input id="fsWidth" type="number" min="0.05" max="0.95" step="0.05"></label>
+      <label>Spin (s) <input id="fsSpeed" type="number" min="0.5" max="20" step="0.5"></label>
+      <label>Direction <select id="fsDir"><option value="ccw">Counter-clockwise</option><option value="cw">Clockwise</option></select></label>
+      <label>Opacity <input id="fsOpacity" type="number" min="0.1" max="1" step="0.05"></label>
+      <label>Inner colour <input id="fsColA" type="color"></label>
+      <label>Outer colour <input id="fsColB" type="color"></label>
+      <label class="fs-set-wide"><span>Overlay words (one per line)</span><textarea id="fsWordsText" rows="4"></textarea></label>
+      <label>Word every (s) <input id="fsWInt" type="number" min="0.2" max="10" step="0.1"></label>
+      <label>Word shows (s) <input id="fsWDur" type="number" min="0.1" max="5" step="0.1"></label>
+      <label>Word size <input id="fsWSize" type="number" min="0.5" max="3" step="0.1"></label>
+      <label>Word opacity <input id="fsWOp" type="number" min="0.1" max="1" step="0.05"></label>
+      <label>Word colour <input id="fsWCol" type="color"></label>
+      <label>Word order <select id="fsWOrder"><option value="random">Random</option><option value="ordered">In order</option></select></label>
+      <label class="chk switch-row fs-set-wide"><input type="checkbox" id="fsPulse" class="gb-switch"><span>Pulse with the audio</span></label>
+    </div>
+    <div class="fs-set-btns">
+      <button id="fsSetReset" class="mini" type="button">Reset</button>
+      <button id="fsSetClose" class="mini acc" type="button">Done</button>
+    </div>
+  </div>
+  <div class="fs-bottom">
+    <div class="fs-progress">
+      <span id="fsCur">0:00</span>
+      <div id="fsBar" class="fs-bar"><div id="fsFill"></div></div>
+      <span id="fsDur">0:00</span>
+    </div>
+    <div class="fs-controls">
+      <button id="fsRep" class="fs-btn" type="button" title="Repeat">↻</button>
+      <button id="fsBack" class="fs-btn" type="button" title="Back 10 seconds">⟲10</button>
+      <button id="fsPlay" class="fs-btn fs-main" type="button" aria-label="Play/Pause">▶</button>
+      <button id="fsFwd" class="fs-btn" type="button" title="Forward 30 seconds">30⟳</button>
+      <input id="fsVol" class="fs-vol" type="range" min="0" max="1" step="0.01" aria-label="Volume">
+      <button id="fsFull" class="fs-btn" type="button" title="Fullscreen">⛶</button>
+    </div>
+  </div>
+  <button id="fsClose" class="fs-close" type="button" aria-label="Exit visuals">✕</button>
+</div>
+<script src="/app.js?v=77"></script>
 </body>
 </html>

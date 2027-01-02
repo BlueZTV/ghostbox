@@ -5592,3 +5592,240 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
     addToPlaylist("", list.map(x => x.id));
   };
 })();
+
+// ======================= Fullscreen visualiser (Artwork / Spirals / GIF) =======================
+(function () {
+  const V = document.getElementById("fsViz");
+  if (!V) return;
+  const $id = id => document.getElementById(id);
+  const DEF = {
+    twists: 12, curve: 2.8, width: 0.5, speed: 1.5, direction: "ccw", opacity: 1,
+    start: "", end: "", pulse: true,
+    words: "", wInt: 2.5, wDur: 1.2, wSize: 1, wOp: 0.75, wCol: "#ffffff", wOrder: "random"
+  };
+  let fs = (() => {
+    try { const v = JSON.parse(localStorage.getItem("gbfsset") || "null"); if (v && typeof v === "object") return Object.assign({}, DEF, v); } catch (e) {}
+    return Object.assign({}, DEF);
+  })();
+  const _defSave = () => { try { localStorage.setItem("gbfsset", JSON.stringify(fs)); } catch (e) {} };
+  if (!fs.start || !fs.end) {
+    try {
+      const cs = getComputedStyle(document.documentElement);
+      const a = (cs.getPropertyValue("--acc") || "").trim();
+      if (/^#[0-9a-f]{6}$/i.test(a)) { fs.start = a; fs.end = a; }
+    } catch (e) {}
+    if (!fs.start) { fs.start = "#a875ff"; fs.end = "#a875ff"; }
+    _defSave();
+  }
+  let mode = "art", open = false, wordTimer = null, wordHide = null, lastWord = -1, pulseRaf = 0, uiTimer = null;
+  const stage = $id("fsStage"), wrap = $id("fsSpiralWrap"), cv = $id("fsSpiralCv"), artEl = $id("fsArt"), gifEl = $id("fsGif"), wordsEl = $id("fsWords");
+
+  function wordPool() {
+    return String(fs.words || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 50);
+  }
+  function wordsStop() { if (wordTimer) { clearTimeout(wordTimer); wordTimer = null; } if (wordHide) { clearTimeout(wordHide); wordHide = null; } wordsEl.classList.remove("show"); }
+  function wordsStart() {
+    wordsStop();
+    const pool = wordPool();
+    if (!pool.length) return;
+    const show = () => {
+      const list = wordPool();
+      if (!list.length) return;
+      let i = fs.wOrder === "ordered" ? (lastWord + 1) % list.length : Math.floor(Math.random() * list.length);
+      if (i === lastWord && list.length > 1) i = (i + 1) % list.length;
+      lastWord = i;
+      wordsEl.textContent = list[i];
+      wordsEl.classList.add("show");
+      wordHide = setTimeout(() => { wordsEl.classList.remove("show"); }, Math.max(100, fs.wDur * 1000));
+      const gap = Math.max(60, fs.wInt * 1000 * (0.7 + Math.random() * 0.6));
+      wordTimer = setTimeout(show, gap + Math.max(100, fs.wDur * 1000));
+    };
+    wordTimer = setTimeout(show, 400);
+  }
+  function hexRgb01(h) {
+    const m = /^#([0-9a-f]{6})$/i.exec(h || "");
+    if (!m) return "168,117,255";
+    const n = parseInt(m[1], 16);
+    return (n >> 16) + "," + ((n >> 8) & 255) + "," + (n & 255);
+  }
+  function sizeFsCanvas() {
+    const diag = Math.ceil(Math.hypot(window.innerWidth, window.innerHeight)) * 2;
+    cv.width = diag; cv.height = diag;
+    cv.style.width = diag + "px"; cv.style.height = diag + "px";
+    cv.style.left = (window.innerWidth / 2 - diag / 2) + "px";
+    cv.style.top = (window.innerHeight / 2 - diag / 2) + "px";
+    return diag / 2;
+  }
+  function drawFsSpiral() {
+    const r = sizeFsCanvas();
+    const ctx = cv.getContext("2d");
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    const TAU = Math.PI * 2;
+    const step = 1 / (180 * fs.twists);
+    const pt = (d, l) => {
+      const h = l * fs.twists * TAU + d * TAU;
+      const f = r * Math.pow(l, fs.curve);
+      return [r + f * Math.cos(h), r + f * Math.sin(h)];
+    };
+    ctx.beginPath();
+    for (let d = 0; d <= 1.0001; d += step) { const p = pt(0, d); if (d === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); }
+    const p = -fs.width, y0 = 1 + fs.width / fs.twists;
+    for (let d = y0; d >= -0.0001; d -= step) { const q = pt(p, d); ctx.lineTo(q[0], q[1]); }
+    ctx.closePath();
+    const g = ctx.createRadialGradient(r, r, 0, r, r, r);
+    g.addColorStop(0, "rgba(" + hexRgb01(fs.start) + "," + (0.1 * fs.opacity).toFixed(3) + ")");
+    g.addColorStop(1, "rgba(" + hexRgb01(fs.end) + "," + fs.opacity + ")");
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+  function applySpiralStyle() {
+    wrap.style.setProperty("--fs-dur", fs.speed + "s");
+    wrap.classList.toggle("reverse", fs.direction === "cw");
+    wrap.classList.add("spinning");
+    cv.style.opacity = String(fs.opacity);
+    wordsEl.style.setProperty("--fs-w-scale", String(fs.wSize));
+    wordsEl.style.setProperty("--fs-w-op", String(fs.wOp));
+    wordsEl.style.color = fs.wCol;
+  }
+  function envPulse() {
+    let env = 0;
+    try {
+      if (typeof analyser !== "undefined" && analyser && !audio.paused) {
+        const buf = new Uint8Array(analyser.fftSize || 1024);
+        analyser.getByteTimeDomainData(buf);
+        let s = 0;
+        for (let i = 0; i < buf.length; i += 4) { const d = (buf[i] - 128) / 128; s += d * d; }
+        env = Math.min(1, Math.sqrt(s / (buf.length / 4)) * 3);
+      }
+    } catch (e) {}
+    const sc = 1 + env * 0.055;
+    if (mode === "spiral") cv.style.transform = "scale(" + sc.toFixed(4) + ")";
+    if (mode === "art" || mode === "gif") { const el = mode === "art" ? artEl : gifEl; el.style.transform = "scale(" + sc.toFixed(4) + ")"; }
+    pulseRaf = requestAnimationFrame(envPulse);
+  }
+  function pulseStart() {
+    pulseStop();
+    if (!fs.pulse) return;
+    pulseRaf = requestAnimationFrame(envPulse);
+  }
+  function pulseStop() { if (pulseRaf) { cancelAnimationFrame(pulseRaf); pulseRaf = 0; } }
+  function syncArtSrc() {
+    if (!cur) return;
+    const src = noArtFor(cur) ? monoSvgUri(cur.creator) : artUrl(cur.id);
+    if (artEl.getAttribute("src") !== src) artEl.src = src;
+  }
+  function setMode(m) {
+    mode = m;
+    $id("fsTabArt").classList.toggle("on", m === "art");
+    $id("fsTabSpiral").classList.toggle("on", m === "spiral");
+    $id("fsTabGif").classList.toggle("on", m === "gif");
+    artEl.hidden = m !== "art";
+    wrap.hidden = m !== "spiral";
+    gifEl.hidden = m !== "gif";
+    if (m === "spiral") { drawFsSpiral(); applySpiralStyle(); wordsStart(); }
+    else wordsStop();
+    if (m === "art") syncArtSrc();
+    if (m === "gif") { gifEl.src = "/loop.gif?t=" + Date.now(); }
+    pulseStart();
+  }
+  function syncUi() {
+    const dur = (audio.duration && isFinite(audio.duration)) ? audio.duration : (cur ? cur.dur || 0 : 0);
+    $id("fsCur").textContent = fmt(audio.currentTime || 0);
+    $id("fsDur").textContent = fmt(dur);
+    $id("fsFill").style.width = dur ? Math.min(100, (audio.currentTime / dur) * 100) + "%" : "0%";
+    $id("fsPlay").textContent = audio.paused ? "▶" : "⏸";
+    const rb = $id("fsRep");
+    rb.textContent = rep === "one" ? "↻1" : "↻";
+    rb.classList.toggle("on", rep !== "off");
+  }
+  function openFs(m) {
+    open = true;
+    V.hidden = false;
+    document.body.classList.add("fs-viz-open");
+    setMode(m || "art");
+    syncUi();
+    if (uiTimer) clearInterval(uiTimer);
+    uiTimer = setInterval(syncUi, 300);
+  }
+  function closeFs() {
+    open = false;
+    V.hidden = true;
+    document.body.classList.remove("fs-viz-open");
+    wordsStop(); pulseStop();
+    if (uiTimer) { clearInterval(uiTimer); uiTimer = null; }
+    try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+  }
+  // wire
+  $id("npFsBtn").onclick = () => openFs("art");
+  $id("fsClose").onclick = closeFs;
+  $id("fsTabArt").onclick = () => setMode("art");
+  $id("fsTabSpiral").onclick = () => setMode("spiral");
+  $id("fsTabGif").onclick = () => setMode("gif");
+  $id("fsPlay").onclick = () => togglePlay();
+  $id("fsRep").onclick = () => { rep = rep === "off" ? "all" : (rep === "all" ? "one" : "off"); syncBtns(); syncUi(); };
+  $id("fsBack").onclick = () => { audio.currentTime = Math.max(0, audio.currentTime - 10); };
+  $id("fsFwd").onclick = () => { if (audio.duration) audio.currentTime = Math.min(audio.duration - 0.5, audio.currentTime + 30); };
+  $id("fsVol").value = String(audio.volume == null ? 1 : audio.volume);
+  $id("fsVol").oninput = e => { audio.volume = parseFloat(e.target.value); };
+  $id("fsFull").onclick = () => {
+    try {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (V.requestFullscreen) V.requestFullscreen();
+    } catch (e) {}
+  };
+  const bar = $id("fsBar");
+  const seekTo = e => {
+    const r = bar.getBoundingClientRect();
+    const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    if (audio.duration && isFinite(audio.duration)) audio.currentTime = f * audio.duration;
+  };
+  bar.addEventListener("pointerdown", e => { bar.setPointerCapture(e.pointerId); seekTo(e); });
+  bar.addEventListener("pointermove", e => { if (e.buttons & 1) seekTo(e); });
+  document.addEventListener("keydown", e => {
+    if (!open) return;
+    if (e.key === "Escape" && !document.fullscreenElement) { closeFs(); }
+  });
+  window.addEventListener("resize", () => { if (open && mode === "spiral") drawFsSpiral(); }, { passive: true });
+  // settings form
+  $id("fsSetBtn").onclick = () => {
+    const f = $id("fsSet");
+    if (f.hidden) {
+      $id("fsTwists").value = fs.twists; $id("fsCurve").value = fs.curve; $id("fsWidth").value = fs.width;
+      $id("fsSpeed").value = fs.speed; $id("fsDir").value = fs.direction; $id("fsOpacity").value = fs.opacity;
+      $id("fsColA").value = fs.start; $id("fsColB").value = fs.end; $id("fsPulse").checked = !!fs.pulse;
+      $id("fsWordsText").value = fs.words; $id("fsWInt").value = fs.wInt; $id("fsWDur").value = fs.wDur;
+      $id("fsWSize").value = fs.wSize; $id("fsWOp").value = fs.wOp; $id("fsWCol").value = fs.wCol; $id("fsWOrder").value = fs.wOrder;
+    }
+    f.hidden = !f.hidden;
+  };
+  $id("fsSetClose").onclick = () => {
+    fs.twists = Math.min(40, Math.max(1, parseFloat($id("fsTwists").value) || 12));
+    fs.curve = Math.min(6, Math.max(0.5, parseFloat($id("fsCurve").value) || 2.8));
+    fs.width = Math.min(0.95, Math.max(0.05, parseFloat($id("fsWidth").value) || 0.5));
+    fs.speed = Math.min(20, Math.max(0.5, parseFloat($id("fsSpeed").value) || 1.5));
+    fs.direction = $id("fsDir").value === "cw" ? "cw" : "ccw";
+    fs.opacity = Math.min(1, Math.max(0.1, parseFloat($id("fsOpacity").value) || 1));
+    fs.start = $id("fsColA").value || fs.start; fs.end = $id("fsColB").value || fs.end;
+    fs.pulse = $id("fsPulse").checked;
+    fs.words = String($id("fsWordsText").value || "").slice(0, 2000);
+    fs.wInt = Math.min(10, Math.max(0.2, parseFloat($id("fsWInt").value) || 2.5));
+    fs.wDur = Math.min(5, Math.max(0.1, parseFloat($id("fsWDur").value) || 1.2));
+    fs.wSize = Math.min(3, Math.max(0.5, parseFloat($id("fsWSize").value) || 1));
+    fs.wOp = Math.min(1, Math.max(0.1, parseFloat($id("fsWOp").value) || 0.75));
+    fs.wCol = $id("fsWCol").value || fs.wCol;
+    fs.wOrder = $id("fsWOrder").value === "ordered" ? "ordered" : "random";
+    _defSave();
+    $id("fsSet").hidden = true;
+    if (mode === "spiral") { drawFsSpiral(); applySpiralStyle(); wordsStart(); }
+    pulseStart();
+  };
+  $id("fsSetReset").onclick = () => {
+    fs = Object.assign({}, DEF, { start: accHex(), end: accHiHex() });
+    _defSave();
+    $id("fsSetBtn").click(); $id("fsSetBtn").click();
+  };
+  // GIF tab only when a loop.gif is served
+  fetch("/loop.gif", { method: "HEAD" }).then(r => { $id("fsTabGif").hidden = !r.ok; }).catch(() => {});
+  // keep art in sync when track changes while open
+  document.addEventListener("gbtrackchange", () => { if (open && mode === "art") syncArtSrc(); });
+})();

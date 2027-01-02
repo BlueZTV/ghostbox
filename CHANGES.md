@@ -1,3 +1,10 @@
+# GhostBox 0.13.0
+
+- **Fullscreen visual mode** (⛶ in the Now Playing header): full-screen overlay with **Artwork / Spirals / GIF** tabs (GIF tab appears when a `loop.gif` is served), playback controls (repeat, -10 s, play/pause, +30 s, volume), a scrub bar with elapsed/total time, and a fullscreen button.
+- **Spiral visualiser**: prerendered gradient spiral (`twists`, `curve`, `arm width`, `opacity`, inner/outer colours) rotated by a CSS animation (`spin` seconds, clockwise or counter-clockwise), with an editable **overlay words** cycler (one word/phrase per line, interval, duration, size, opacity, colour, random or ordered) — settings persist per device (`gbfsset`) and are editable in the ⚙ panel.
+- **Pulse**: when enabled, the active visual (spiral, artwork or GIF) gently pulses with the audio envelope.
+- Service worker v77.
+
 # GhostBox 0.12.3
 
 - **Data Saver toggle in Offline Downloads**: when on, saving tracks offline (single, playlist/chip, select-batch, auto-favourites, smart downloads) is refused while the browser reports a cellular connection, with a toast; a long batch pauses midway if the connection switches to mobile data. Uses `navigator.connection.type === "cellular"` (Android Chrome; iOS Safari doesn't expose it).
