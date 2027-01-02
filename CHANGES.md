@@ -1,3 +1,10 @@
+# GhostBox 0.13.1
+
+- **Spiral renderer rewritten**: single prerendered offscreen bitmap (supersampled to device pixel ratio, capped 2600 px) spun inside one canvas loop with delta-time angle accumulation — no CSS keyframe restart, no seam/jump, no huge-layer jitter; audio pulse folded into the same transform. Vignette added for depth.
+- **Fullscreen visual fills the whole viewport**; Artwork/Spirals/GIF tabs and transport float over it. **Progress bar + controls now auto-hide** and appear on mouse move or tap (fade after ~2.6 s idle).
+- **Live settings**: every field in the ⚙ panel applies as you drag/type (spiral rebuild debounced ~70 ms), no need to close the panel.
+- Service worker v80.
+
 # GhostBox 0.13.0
 
 - **Fullscreen visual mode** (⛶ in the Now Playing header): full-screen overlay with **Artwork / Spirals / GIF** tabs (GIF tab appears when a `loop.gif` is served), playback controls (repeat, -10 s, play/pause, +30 s, volume), a scrub bar with elapsed/total time, and a fullscreen button.

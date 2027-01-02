@@ -3817,3 +3817,17 @@ body.offline-mode #newbar, body.offline-mode #resumebar { opacity: 0.5; }
 .fs-main { min-width: 64px; height: 48px; border-color: var(--acc, #a875ff); color: var(--acc-hi, #c49dff); }
 .fs-vol { width: min(140px, 24vw); }
 .fs-close { position: absolute; top: 10px; right: 12px; z-index: 6; width: 40px; height: 40px; background: rgba(10, 10, 16, 0.7); color: var(--fg, #f2f1f7); border: 1px solid var(--line-hi, #343248); border-radius: 8px; font-size: 16px; }
+
+/* ---- fullscreen visualiser v2: canvas-spun spiral + auto-hiding bottom bar ---- */
+.fs-spiral-wrap canvas { position: absolute; left: 0; top: 0; animation: none !important; transform: none !important; will-change: transform; }
+.fs-bottom { opacity: 0; pointer-events: none; transition: opacity 0.25s ease; }
+.fs-viz.ui .fs-bottom { opacity: 1; pointer-events: auto; }
+.fs-viz:not(.ui) { cursor: none; }
+.fs-viz.ui { cursor: default; }
+.fs-stage { touch-action: manipulation; }
+
+/* v2 layout: visual fills the whole viewport; tabs + transport float over it */
+.fs-viz { display: block; }
+.fs-stage { position: absolute; inset: 0; }
+.fs-tabs { position: absolute; left: 0; right: 0; bottom: 96px; z-index: 3; }
+.fs-bottom { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; padding-top: 22px; background: linear-gradient(to top, rgba(4, 4, 9, 0.9) 0%, rgba(4, 4, 9, 0) 100%); }

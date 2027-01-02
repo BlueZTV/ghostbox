@@ -5600,34 +5600,43 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
   const $id = id => document.getElementById(id);
   const DEF = {
     twists: 12, curve: 2.8, width: 0.5, speed: 1.5, direction: "ccw", opacity: 1,
-    start: "", end: "", pulse: true,
+    start: "#a875ff", end: "#a875ff", pulse: true,
     words: "", wInt: 2.5, wDur: 1.2, wSize: 1, wOp: 0.75, wCol: "#ffffff", wOrder: "random"
   };
   let fs = (() => {
     try { const v = JSON.parse(localStorage.getItem("gbfsset") || "null"); if (v && typeof v === "object") return Object.assign({}, DEF, v); } catch (e) {}
     return Object.assign({}, DEF);
   })();
-  const _defSave = () => { try { localStorage.setItem("gbfsset", JSON.stringify(fs)); } catch (e) {} };
-  if (!fs.start || !fs.end) {
+  const saveSet = () => { try { localStorage.setItem("gbfsset", JSON.stringify(fs)); } catch (e) {} };
+  if (!fs.start || !/^#[0-9a-f]{6}$/i.test(fs.start) || !fs.end || !/^#[0-9a-f]{6}$/i.test(fs.end)) {
     try {
-      const cs = getComputedStyle(document.documentElement);
-      const a = (cs.getPropertyValue("--acc") || "").trim();
-      if (/^#[0-9a-f]{6}$/i.test(a)) { fs.start = a; fs.end = a; }
-    } catch (e) {}
-    if (!fs.start) { fs.start = "#a875ff"; fs.end = "#a875ff"; }
-    _defSave();
+      const a = (getComputedStyle(document.documentElement).getPropertyValue("--acc") || "").trim();
+      if (/^#[0-9a-f]{6}$/i.test(a)) { fs.start = a; fs.end = a; } else { fs.start = "#a875ff"; fs.end = "#a875ff"; }
+    } catch (e) { fs.start = "#a875ff"; fs.end = "#a875ff"; }
+    saveSet();
   }
-  let mode = "art", open = false, wordTimer = null, wordHide = null, lastWord = -1, pulseRaf = 0, uiTimer = null;
+  let mode = "art", open = false;
+  let spinRaf = 0, spinAngle = 0, spinLast = 0, spinBmp = null, spinRebuildT = null;
+  let wordTimer = null, wordHide = null, lastWord = -1;
+  let progTimer = null, hudTimer = null;
+  let artRaf = 0;
   const stage = $id("fsStage"), wrap = $id("fsSpiralWrap"), cv = $id("fsSpiralCv"), artEl = $id("fsArt"), gifEl = $id("fsGif"), wordsEl = $id("fsWords");
 
+  function hexRgb01(h) {
+    const m = /^#([0-9a-f]{6})$/i.exec(h || "");
+    if (!m) return "168,117,255";
+    const n = parseInt(m[1], 16);
+    return (n >> 16) + "," + ((n >> 8) & 255) + "," + (n & 255);
+  }
   function wordPool() {
-    return String(fs.words || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 50);
+    const lines = String(fs.words || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 50);
+    
+    return lines;
   }
   function wordsStop() { if (wordTimer) { clearTimeout(wordTimer); wordTimer = null; } if (wordHide) { clearTimeout(wordHide); wordHide = null; } wordsEl.classList.remove("show"); }
   function wordsStart() {
     wordsStop();
-    const pool = wordPool();
-    if (!pool.length) return;
+    if (!wordPool().length) return;
     const show = () => {
       const list = wordPool();
       if (!list.length) return;
@@ -5642,91 +5651,148 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
     };
     wordTimer = setTimeout(show, 400);
   }
-  function hexRgb01(h) {
-    const m = /^#([0-9a-f]{6})$/i.exec(h || "");
-    if (!m) return "168,117,255";
-    const n = parseInt(m[1], 16);
-    return (n >> 16) + "," + ((n >> 8) & 255) + "," + (n & 255);
-  }
-  function sizeFsCanvas() {
-    const diag = Math.ceil(Math.hypot(window.innerWidth, window.innerHeight)) * 2;
-    cv.width = diag; cv.height = diag;
-    cv.style.width = diag + "px"; cv.style.height = diag + "px";
-    cv.style.left = (window.innerWidth / 2 - diag / 2) + "px";
-    cv.style.top = (window.innerHeight / 2 - diag / 2) + "px";
-    return diag / 2;
-  }
-  function drawFsSpiral() {
-    const r = sizeFsCanvas();
-    const ctx = cv.getContext("2d");
-    ctx.clearRect(0, 0, cv.width, cv.height);
+  // ---- spiral: our own renderer. A gradient band wound between a curve and a copy of
+  // itself turned back by `width` of a revolution, prerendered once to an offscreen
+  // bitmap, then spun continuously in canvas (dt-based, never resets, pulse folded in).
+  function buildSpiralBitmap() {
+    const w = window.innerWidth, h = window.innerHeight;
+    const diag = Math.ceil(Math.hypot(w, h) * 1.03);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const px = Math.min(2600, Math.round(diag * dpr));
+    const b = document.createElement("canvas");
+    b.width = px; b.height = px;
+    const g = b.getContext("2d");
+    const R = px / 2;
     const TAU = Math.PI * 2;
-    const step = 1 / (180 * fs.twists);
-    const pt = (d, l) => {
-      const h = l * fs.twists * TAU + d * TAU;
-      const f = r * Math.pow(l, fs.curve);
-      return [r + f * Math.cos(h), r + f * Math.sin(h)];
-    };
-    ctx.beginPath();
-    for (let d = 0; d <= 1.0001; d += step) { const p = pt(0, d); if (d === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); }
-    const p = -fs.width, y0 = 1 + fs.width / fs.twists;
-    for (let d = y0; d >= -0.0001; d -= step) { const q = pt(p, d); ctx.lineTo(q[0], q[1]); }
-    ctx.closePath();
-    const g = ctx.createRadialGradient(r, r, 0, r, r, r);
-    g.addColorStop(0, "rgba(" + hexRgb01(fs.start) + "," + (0.1 * fs.opacity).toFixed(3) + ")");
-    g.addColorStop(1, "rgba(" + hexRgb01(fs.end) + "," + fs.opacity + ")");
-    ctx.fillStyle = g;
-    ctx.fill();
+    const twists = Math.max(1, fs.twists), curve = fs.curve, width = Math.min(0.95, Math.max(0.05, fs.width));
+    const segs = Math.min(3600, Math.max(540, Math.round(twists * 150)));
+    const pt = (theta, radius) => [R + radius * Math.cos(theta), R + radius * Math.sin(theta)];
+    g.beginPath();
+    // outer edge: radius grows from centre to rim across `twists` turns
+    for (let i = 0; i <= segs; i++) {
+      const k = i / segs;
+      const p = pt(k * twists * TAU, R * Math.pow(k, curve));
+      if (i === 0) g.moveTo(p[0], p[1]); else g.lineTo(p[0], p[1]);
+    }
+    // inner edge: same curve shifted back by `width` revolutions (arm thickness)
+    const inner = 1 + width / twists;
+    for (let i = segs; i >= 0; i--) {
+      const k = (i / segs) * inner;
+      const p = pt(k * twists * TAU - width * TAU, R * Math.pow(Math.min(1, k), curve) * (k > 1 ? Math.pow(k / 1, curve) : 1));
+      g.lineTo(p[0], p[1]);
+    }
+    g.closePath();
+    const grad = g.createRadialGradient(R, R, 0, R, R, R);
+    const a = hexRgb01(fs.start), z = hexRgb01(fs.end);
+    grad.addColorStop(0, "rgba(" + a + ",0.06)");
+    grad.addColorStop(0.35, "rgba(" + a + ",0.55)");
+    grad.addColorStop(1, "rgba(" + z + ",1)");
+    g.fillStyle = grad;
+    g.fill();
+    // soft dark vignette at the rim for depth
+    const vg = g.createRadialGradient(R, R, R * 0.62, R, R, R);
+    vg.addColorStop(0, "rgba(0,0,0,0)");
+    vg.addColorStop(1, "rgba(0,0,0,0.55)");
+    g.globalCompositeOperation = "source-atop";
+    g.fillStyle = vg;
+    g.fillRect(0, 0, px, px);
+    g.globalCompositeOperation = "source-over";
+    spinBmp = b;
   }
-  function applySpiralStyle() {
-    wrap.style.setProperty("--fs-dur", fs.speed + "s");
-    wrap.classList.toggle("reverse", fs.direction === "cw");
-    wrap.classList.add("spinning");
-    cv.style.opacity = String(fs.opacity);
-    wordsEl.style.setProperty("--fs-w-scale", String(fs.wSize));
-    wordsEl.style.setProperty("--fs-w-op", String(fs.wOp));
-    wordsEl.style.color = fs.wCol;
+  function scheduleBitmap() {
+    if (spinRebuildT) clearTimeout(spinRebuildT);
+    spinRebuildT = setTimeout(() => { spinRebuildT = null; buildSpiralBitmap(); }, 70);
   }
-  function envPulse() {
-    let env = 0;
+  function fitSpinCanvas() {
+    const w = window.innerWidth, h = window.innerHeight;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    cv.style.width = w + "px"; cv.style.height = h + "px"; cv.style.left = "0px"; cv.style.top = "0px";
+  }
+  function envRms() {
     try {
-      if (typeof analyser !== "undefined" && analyser && !audio.paused) {
+      if (fs.pulse && typeof analyser !== "undefined" && analyser && !audio.paused) {
         const buf = new Uint8Array(analyser.fftSize || 1024);
         analyser.getByteTimeDomainData(buf);
         let s = 0;
         for (let i = 0; i < buf.length; i += 4) { const d = (buf[i] - 128) / 128; s += d * d; }
-        env = Math.min(1, Math.sqrt(s / (buf.length / 4)) * 3);
+        return Math.min(1, Math.sqrt(s / (buf.length / 4)) * 3);
       }
     } catch (e) {}
-    const sc = 1 + env * 0.055;
-    if (mode === "spiral") cv.style.transform = "scale(" + sc.toFixed(4) + ")";
-    if (mode === "art" || mode === "gif") { const el = mode === "art" ? artEl : gifEl; el.style.transform = "scale(" + sc.toFixed(4) + ")"; }
-    pulseRaf = requestAnimationFrame(envPulse);
+    return 0;
   }
-  function pulseStart() {
-    pulseStop();
-    if (!fs.pulse) return;
-    pulseRaf = requestAnimationFrame(envPulse);
+  function drawSpin(now) {
+    fitSpinCanvas();
+    const ctx = cv.getContext("2d");
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    if (!spinBmp) return;
+    const e = envRms();
+    const k = (Math.hypot(cv.width, cv.height) / spinBmp.height) * (1 + e * 0.06);
+    ctx.save();
+    ctx.translate(cv.width / 2, cv.height / 2);
+    ctx.rotate(spinAngle);
+    ctx.scale(k, k);
+    ctx.globalAlpha = Math.min(1, Math.max(0.05, fs.opacity));
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(spinBmp, -spinBmp.width / 2, -spinBmp.height / 2);
+    ctx.restore();
   }
-  function pulseStop() { if (pulseRaf) { cancelAnimationFrame(pulseRaf); pulseRaf = 0; } }
+  function spinFrame(now) {
+    spinRaf = 0;
+    if (!open || mode !== "spiral") return;
+    if (!spinLast) spinLast = now;
+    const dt = Math.min(0.05, Math.max(0, (now - spinLast) / 1000));
+    spinLast = now;
+    const dir = fs.direction === "cw" ? 1 : -1;
+    spinAngle += dir * (Math.PI * 2 / Math.max(0.15, fs.speed)) * dt;
+    if (spinAngle > Math.PI * 2 || spinAngle < -Math.PI * 2) spinAngle %= Math.PI * 2;
+    drawSpin(now);
+    spinRaf = requestAnimationFrame(spinFrame);
+  }
+  function spinStart() {
+    if (!spinBmp) buildSpiralBitmap();
+    if (!spinRaf) { spinLast = 0; spinRaf = requestAnimationFrame(spinFrame); }
+  }
+  function spinStop() { if (spinRaf) { cancelAnimationFrame(spinRaf); spinRaf = 0; } spinLast = 0; }
+  // pulse for artwork / gif modes
+  function artFrame() {
+    artRaf = 0;
+    if (!open || mode === "spiral") return;
+    const e = envRms();
+    const sc = 1 + e * 0.05;
+    if (mode === "art") artEl.style.transform = "scale(" + sc.toFixed(4) + ")";
+    else if (mode === "gif") gifEl.style.transform = "scale(" + sc.toFixed(4) + ")";
+    artRaf = requestAnimationFrame(artFrame);
+  }
+  function artPulseStart() {
+    if (!artRaf && (mode === "art" || mode === "gif")) artRaf = requestAnimationFrame(artFrame);
+  }
+  function artPulseStop() { if (artRaf) { cancelAnimationFrame(artRaf); artRaf = 0; } artEl.style.transform = ""; gifEl.style.transform = ""; }
   function syncArtSrc() {
     if (!cur) return;
     const src = noArtFor(cur) ? monoSvgUri(cur.creator) : artUrl(cur.id);
     if (artEl.getAttribute("src") !== src) artEl.src = src;
   }
+  function applyWordsStyle() {
+    wordsEl.style.setProperty("--fs-w-scale", String(fs.wSize));
+    wordsEl.style.setProperty("--fs-w-op", String(fs.wOp));
+    wordsEl.style.color = fs.wCol;
+  }
   function setMode(m) {
     mode = m;
+    spinStop(); artPulseStop();
     $id("fsTabArt").classList.toggle("on", m === "art");
     $id("fsTabSpiral").classList.toggle("on", m === "spiral");
     $id("fsTabGif").classList.toggle("on", m === "gif");
     artEl.hidden = m !== "art";
     wrap.hidden = m !== "spiral";
     gifEl.hidden = m !== "gif";
-    if (m === "spiral") { drawFsSpiral(); applySpiralStyle(); wordsStart(); }
+    if (m === "spiral") { applyWordsStyle(); buildSpiralBitmap(); spinStart(); wordsStart(); }
     else wordsStop();
-    if (m === "art") syncArtSrc();
-    if (m === "gif") { gifEl.src = "/loop.gif?t=" + Date.now(); }
-    pulseStart();
+    if (m === "art") { syncArtSrc(); artPulseStart(); }
+    if (m === "gif") { gifEl.src = "/loop.gif?t=" + Date.now(); artPulseStart(); }
   }
   function syncUi() {
     const dur = (audio.duration && isFinite(audio.duration)) ? audio.duration : (cur ? cur.dur || 0 : 0);
@@ -5738,22 +5804,66 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
     rb.textContent = rep === "one" ? "↻1" : "↻";
     rb.classList.toggle("on", rep !== "off");
   }
+  // Bottom bar (progress + transport) appears on mouse move / tap and fades when idle
+  function pokeUi(ms) {
+    V.classList.add("ui");
+    if (hudTimer) clearTimeout(hudTimer);
+    hudTimer = setTimeout(() => V.classList.remove("ui"), ms || 2600);
+  }
   function openFs(m) {
     open = true;
     V.hidden = false;
     document.body.classList.add("fs-viz-open");
     setMode(m || "art");
     syncUi();
-    if (uiTimer) clearInterval(uiTimer);
-    uiTimer = setInterval(syncUi, 300);
+    if (progTimer) clearInterval(progTimer);
+    progTimer = setInterval(syncUi, 300);
+    pokeUi(3800);
   }
   function closeFs() {
     open = false;
     V.hidden = true;
-    document.body.classList.remove("fs-viz-open");
-    wordsStop(); pulseStop();
-    if (uiTimer) { clearInterval(uiTimer); uiTimer = null; }
+    document.body.classList.remove("fs-viz-open", "ui");
+    wordsStop(); spinStop(); artPulseStop();
+    if (progTimer) { clearInterval(progTimer); progTimer = null; }
+    if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
     try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+  }
+  // ---- live settings: every control applies immediately as you drag/type ----
+  const fld = id => $id(id);
+  function readFields() {
+    fs.twists = Math.min(40, Math.max(1, parseFloat(fld("fsTwists").value) || 12));
+    fs.curve = Math.min(6, Math.max(0.5, parseFloat(fld("fsCurve").value) || 2.8));
+    fs.width = Math.min(0.95, Math.max(0.05, parseFloat(fld("fsWidth").value) || 0.5));
+    fs.speed = Math.min(20, Math.max(0.5, parseFloat(fld("fsSpeed").value) || 1.5));
+    fs.direction = fld("fsDir").value === "cw" ? "cw" : "ccw";
+    fs.opacity = Math.min(1, Math.max(0.1, parseFloat(fld("fsOpacity").value) || 1));
+    fs.start = fld("fsColA").value || fs.start;
+    fs.end = fld("fsColB").value || fs.end;
+    fs.pulse = fld("fsPulse").checked;
+    fs.words = String(fld("fsWordsText").value || "").slice(0, 2000);
+    fs.wInt = Math.min(10, Math.max(0.2, parseFloat(fld("fsWInt").value) || 2.5));
+    fs.wDur = Math.min(5, Math.max(0.1, parseFloat(fld("fsWDur").value) || 1.2));
+    fs.wSize = Math.min(3, Math.max(0.5, parseFloat(fld("fsWSize").value) || 1));
+    fs.wOp = Math.min(1, Math.max(0.1, parseFloat(fld("fsWOp").value) || 0.75));
+    fs.wCol = fld("fsWCol").value || fs.wCol;
+    fs.wOrder = fld("fsWOrder").value === "ordered" ? "ordered" : "random";
+  }
+  let wordsChangedT = null;
+  function applyLive(kind) {
+    readFields(); saveSet();
+    if (mode === "spiral") {
+      if (kind === "words") { applyWordsStyle(); if (wordsChangedT) clearTimeout(wordsChangedT); wordsChangedT = setTimeout(() => wordsStart(), 300); }
+      else if (kind === "style") { drawSpin(performance.now()); }
+      else scheduleBitmap();
+    }
+  }
+  function fillFields() {
+    fld("fsTwists").value = fs.twists; fld("fsCurve").value = fs.curve; fld("fsWidth").value = fs.width;
+    fld("fsSpeed").value = fs.speed; fld("fsDir").value = fs.direction; fld("fsOpacity").value = fs.opacity;
+    fld("fsColA").value = fs.start; fld("fsColB").value = fs.end; fld("fsPulse").checked = !!fs.pulse;
+    fld("fsWordsText").value = fs.words; fld("fsWInt").value = fs.wInt; fld("fsWDur").value = fs.wDur;
+    fld("fsWSize").value = fs.wSize; fld("fsWOp").value = fs.wOp; fld("fsWCol").value = fs.wCol; fld("fsWOrder").value = fs.wOrder;
   }
   // wire
   $id("npFsBtn").onclick = () => openFs("art");
@@ -5781,51 +5891,29 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
   };
   bar.addEventListener("pointerdown", e => { bar.setPointerCapture(e.pointerId); seekTo(e); });
   bar.addEventListener("pointermove", e => { if (e.buttons & 1) seekTo(e); });
-  document.addEventListener("keydown", e => {
-    if (!open) return;
-    if (e.key === "Escape" && !document.fullscreenElement) { closeFs(); }
-  });
-  window.addEventListener("resize", () => { if (open && mode === "spiral") drawFsSpiral(); }, { passive: true });
-  // settings form
+  V.addEventListener("mousemove", () => pokeUi());
+  V.addEventListener("pointerdown", () => pokeUi());
+  V.addEventListener("touchstart", () => pokeUi(3200), { passive: true });
+  document.addEventListener("keydown", e => { if (!open) return; pokeUi(); if (e.key === "Escape" && !document.fullscreenElement) closeFs(); });
+  window.addEventListener("resize", () => { if (open && mode === "spiral") { scheduleBitmap(); } }, { passive: true });
+  // settings panel
   $id("fsSetBtn").onclick = () => {
     const f = $id("fsSet");
-    if (f.hidden) {
-      $id("fsTwists").value = fs.twists; $id("fsCurve").value = fs.curve; $id("fsWidth").value = fs.width;
-      $id("fsSpeed").value = fs.speed; $id("fsDir").value = fs.direction; $id("fsOpacity").value = fs.opacity;
-      $id("fsColA").value = fs.start; $id("fsColB").value = fs.end; $id("fsPulse").checked = !!fs.pulse;
-      $id("fsWordsText").value = fs.words; $id("fsWInt").value = fs.wInt; $id("fsWDur").value = fs.wDur;
-      $id("fsWSize").value = fs.wSize; $id("fsWOp").value = fs.wOp; $id("fsWCol").value = fs.wCol; $id("fsWOrder").value = fs.wOrder;
-    }
+    if (f.hidden) fillFields();
     f.hidden = !f.hidden;
   };
-  $id("fsSetClose").onclick = () => {
-    fs.twists = Math.min(40, Math.max(1, parseFloat($id("fsTwists").value) || 12));
-    fs.curve = Math.min(6, Math.max(0.5, parseFloat($id("fsCurve").value) || 2.8));
-    fs.width = Math.min(0.95, Math.max(0.05, parseFloat($id("fsWidth").value) || 0.5));
-    fs.speed = Math.min(20, Math.max(0.5, parseFloat($id("fsSpeed").value) || 1.5));
-    fs.direction = $id("fsDir").value === "cw" ? "cw" : "ccw";
-    fs.opacity = Math.min(1, Math.max(0.1, parseFloat($id("fsOpacity").value) || 1));
-    fs.start = $id("fsColA").value || fs.start; fs.end = $id("fsColB").value || fs.end;
-    fs.pulse = $id("fsPulse").checked;
-    fs.words = String($id("fsWordsText").value || "").slice(0, 2000);
-    fs.wInt = Math.min(10, Math.max(0.2, parseFloat($id("fsWInt").value) || 2.5));
-    fs.wDur = Math.min(5, Math.max(0.1, parseFloat($id("fsWDur").value) || 1.2));
-    fs.wSize = Math.min(3, Math.max(0.5, parseFloat($id("fsWSize").value) || 1));
-    fs.wOp = Math.min(1, Math.max(0.1, parseFloat($id("fsWOp").value) || 0.75));
-    fs.wCol = $id("fsWCol").value || fs.wCol;
-    fs.wOrder = $id("fsWOrder").value === "ordered" ? "ordered" : "random";
-    _defSave();
-    $id("fsSet").hidden = true;
-    if (mode === "spiral") { drawFsSpiral(); applySpiralStyle(); wordsStart(); }
-    pulseStart();
-  };
+  $id("fsSetClose").onclick = () => { readFields(); saveSet(); $id("fsSet").hidden = true; };
   $id("fsSetReset").onclick = () => {
     fs = Object.assign({}, DEF, { start: accHex(), end: accHiHex() });
-    _defSave();
-    $id("fsSetBtn").click(); $id("fsSetBtn").click();
+    saveSet(); fillFields();
+    if (mode === "spiral") { applyWordsStyle(); buildSpiralBitmap(); wordsStart(); }
   };
-  // GIF tab only when a loop.gif is served
+  // live input listeners
+  ["fsTwists", "fsCurve", "fsWidth", "fsColA", "fsColB"].forEach(id => fld(id).addEventListener("input", () => applyLive("geom")));
+  ["fsSpeed", "fsDir", "fsOpacity", "fsPulse"].forEach(id => fld(id).addEventListener("input", () => applyLive("style")));
+  ["fsWordsText", "fsWInt", "fsWDur", "fsWSize", "fsWOp", "fsWCol", "fsWOrder"].forEach(id => fld(id).addEventListener("input", () => applyLive("words")));
+  fld("fsDir").addEventListener("change", () => applyLive("style"));
+  fld("fsWOrder").addEventListener("change", () => applyLive("words"));
   fetch("/loop.gif", { method: "HEAD" }).then(r => { $id("fsTabGif").hidden = !r.ok; }).catch(() => {});
-  // keep art in sync when track changes while open
   document.addEventListener("gbtrackchange", () => { if (open && mode === "art") syncArtSrc(); });
 })();
