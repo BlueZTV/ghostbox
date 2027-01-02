@@ -2310,6 +2310,7 @@ struct PlaylistBody {
     action: Option<String>,
     name: Option<String>,
     id: Option<String>,
+    ids: Option<Vec<String>>,
     playlists: Option<HashMap<String, Vec<String>>>,
 }
 
@@ -2321,6 +2322,7 @@ async fn api_playlist_post(
         action: None,
         name: None,
         id: None,
+        ids: None,
         playlists: None,
     });
     let action = body.action.unwrap_or_default();
@@ -2347,6 +2349,15 @@ async fn api_playlist_post(
                 let list = pls.entry(name.clone()).or_default();
                 if !list.contains(&idv) {
                     list.push(idv.clone());
+                }
+            }
+            "addmany" if !name.is_empty() => {
+                // Bulk add (e.g. "Add all shown to playlist") in one round-trip.
+                let list = pls.entry(name.clone()).or_default();
+                for x in body.ids.iter().flatten().take(5000) {
+                    if !list.contains(x) {
+                        list.push(x.clone());
+                    }
                 }
             }
             "remove" if !name.is_empty() && !idv.is_empty() => {

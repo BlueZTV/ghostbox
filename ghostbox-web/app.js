@@ -7,7 +7,7 @@ let offlineIds = new Set();
 let crossfadeSec = 0;
 let chainActive = false, chainLoop = false, chainIdx = -1, chainEnd = 0;
 let bookmarksMap = {}, loopsMap = {}, samplesList = [];
-let selectMode = false, selectedIds = new Set(), batchPlMode = false;
+let selectMode = false, selectedIds = new Set(), batchPlMode = false, bulkAddIds = null;
 let samplesOpen = false;
 let sleepMode = "off"; // off | timer | eot
 let favSet = new Set();
@@ -568,6 +568,7 @@ function clearAllFilters() {
 
 function render(reset) {
   setTimeout(() => { try { if (typeof updateInboxCount === "function") updateInboxCount(); } catch (e) {} }, 0);
+  { const a = document.getElementById("addallpl"); if (a) a.hidden = !!(plView || spView); }
   const list = currentList();
   const g = $("#grid");
   $("#count").textContent = DATA.items.length.toLocaleString() + " Tracks";
@@ -1652,6 +1653,7 @@ function renderPlaylists() {
     `<button type="button" class="chip plchip spchip${s.rule && s.rule.auto ? " autochip" : ""} ${spView === s.name ? "on" : ""}" data-sp="${esc(s.name)}">${s.rule && s.rule.auto ? '<span class="auto-badge">AUTO</span>' : "Smart: "}${esc(s.name)} (${smartList(s.name).length})</button><button type="button" class="chip pldl" data-spldl="${esc(s.name)}" title="Save smart playlist offline" aria-label="Save smart playlist ${esc(s.name)} offline">↓</button>`
   ).join("");
   el.innerHTML = html || '<span style="color:var(--mut);font-size:12px">None yet</span>';
+  { const pc = document.getElementById("plCount"); if (pc) pc.textContent = "(" + (names.length + spls.length) + ")"; }
 }
 
 $("#plchips").addEventListener("click", e => {
@@ -1684,13 +1686,15 @@ $("#plchips").addEventListener("click", e => {
   }
 });
 
-function addToPlaylist(id) {
+function addToPlaylist(id, ids) {
   const dlg = $("#pldlg");
+  bulkAddIds = (ids && ids.length) ? ids : null;
   dlg.dataset.id = id || "";
-  $("#pldlgTitle").textContent = id ? "Add To Playlist" : "New Playlist";
+  const bulkN = bulkAddIds ? bulkAddIds.length : 0;
+  $("#pldlgTitle").textContent = bulkN ? `Add ${bulkN} to Playlist` : (id ? "Add To Playlist" : "New Playlist");
   const names = Object.keys(pls);
   const el = $("#pldlgList");
-  el.innerHTML = id
+  el.innerHTML = (id || bulkN)
     ? (names.map(n => `<button type="button" class="chip plpick" data-name="${esc(n)}">${esc(n)} (${(pls[n] || []).length})</button>`).join("")
        || '<span style="font-size:12px;color:var(--mut)">No playlists yet — type a name below</span>')
     : "";
@@ -1702,9 +1706,15 @@ $("#pldlgList").addEventListener("click", async e => {
   const b = e.target.closest(".plpick"); if (!b) return;
   const dlg = $("#pldlg");
   const name = b.dataset.name;
-  if (batchPlMode && selectedIds.size) {
-    for (const tid of selectedIds) await plAction({ action: "add", name, id: tid });
-    const n = selectedIds.size;
+  if (bulkAddIds && bulkAddIds.length) {
+    const ids = bulkAddIds; bulkAddIds = null;
+    await plAction({ action: "addmany", name, ids });
+    dlg.close();
+    showToast(`Added ${ids.length} tracks to "${name}"`);
+  } else if (batchPlMode && selectedIds.size) {
+    const ids = [...selectedIds];
+    await plAction({ action: "addmany", name, ids });
+    const n = ids.length;
     batchPlMode = false;
     dlg.close();
     showToast(`Added ${n} tracks to "${name}"`);
@@ -1720,9 +1730,15 @@ $("#pldlgOk").onclick = async () => {
   if (!name) return;
   const dlg = $("#pldlg");
   const id = dlg.dataset.id;
-  if (batchPlMode && selectedIds.size) {
-    for (const tid of selectedIds) await plAction({ action: "add", name, id: tid });
-    const n = selectedIds.size;
+  if (bulkAddIds && bulkAddIds.length) {
+    const ids = bulkAddIds; bulkAddIds = null;
+    await plAction({ action: "addmany", name, ids });
+    dlg.close();
+    showToast(`Added ${ids.length} tracks to "${name}"`);
+  } else if (batchPlMode && selectedIds.size) {
+    const ids = [...selectedIds];
+    await plAction({ action: "addmany", name, ids });
+    const n = ids.length;
     batchPlMode = false;
     dlg.close();
     showToast(`Added ${n} tracks to "${name}"`);
@@ -5479,3 +5495,25 @@ setTimeout(() => { applyArtFit(); syncArtTransform(); }, 0);
     };
   }
   if ($("#autoBtn")) $("#autoBtn").onclick = openAuto;
+
+// ---- Collapsible playlists row + bulk "Add all shown to playlist" ----
+(function () {
+  const pl = $("#playlists"), tg = $("#plToggle");
+  if (pl && tg) {
+    let c = false;
+    try { c = localStorage.getItem("gbplcollapse") === "1"; } catch (e) {}
+    const apply = () => {
+      pl.classList.toggle("collapsed", c);
+      tg.setAttribute("aria-expanded", c ? "false" : "true");
+      const cs = $("#plCaret"); if (cs) cs.textContent = c ? "▸" : "▾";
+    };
+    apply();
+    tg.onclick = () => { c = !c; try { localStorage.setItem("gbplcollapse", c ? "1" : "0"); } catch (e) {} apply(); };
+  }
+  const aap = $("#addallpl");
+  if (aap) aap.onclick = () => {
+    const list = currentList();
+    if (!list.length) { showToast("Nothing shown to add"); return; }
+    addToPlaylist("", list.map(x => x.id));
+  };
+})();

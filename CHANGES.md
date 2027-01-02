@@ -1,3 +1,9 @@
+# GhostBox 0.12.1
+
+- **Collapsible playlists row**: "Playlists (N) ▾" toggle hides/shows all playlist chips and the + buttons; remembered per device (`gbplcollapse`). The count shows manual + smart/auto playlists.
+- **"＋ Add All to Playlist"** button next to Play All Shown adds everything currently shown to a playlist in one request (new server action `addmany`); hidden automatically while a playlist or smart playlist view is open.
+- Service worker v72.
+
 # GhostBox 0.12.0
 
 - **Plays and telemetry now reconcile**: the telemetry `start` event is emitted on the audio element's `play` event (the same moment a play is counted) instead of on the `play()` call, so blocked/failed starts no longer create ghost sessions and On Repeat/heatmap/self-check see only real plays.
